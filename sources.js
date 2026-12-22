@@ -1,0 +1,84 @@
+// Abruf aller Quellen. Läuft im Server (Node) und direkt im Browser, etwa als App auf dem iPhone.
+const env = globalThis.process?.env || {};
+const SRC = {
+  ocpdb: env.OCPDB_URL || 'https://api.mobidata-bw.de/ocpdb/api/public/ocpi/3.0/locations?source_uid=datex2_tesla&limit=1000',
+  prices: env.PRICES_URL || 'https://raw.githubusercontent.com/Niek/tesla-superchargers/main/superchargers-with-pricing.json',
+  osrm: env.OSRM_URL || 'https://router.project-osrm.org',
+  photon: env.PHOTON_URL || 'https://photon.komoot.io',
+  nominatim: env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
+  swiss: env.SWISS_URL || 'https://api3.geo.admin.ch',
+  rates: env.RATES_URL || 'https://api.frankfurter.dev/v1/latest',
+};
+const get = async (u, ms = 25000) => { const r = await fetch(u, { headers: globalThis.process ? { 'User-Agent': 'Ladekurs/0.2 (privater Prototyp)' } : {}, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw Error(r.status + ' ' + new URL(u).host); return r.json(); };
+
+// Zwischenspeicher: schont die Quellen; bei Ausfall gilt der letzte Stand bis zu `keep`
+const store = new Map();
+export function tidy() { if (store.size > 3000) for (const k of [...store.keys()].slice(0, 1000)) if (/^[rg]/.test(k) && k !== 'rates') store.delete(k); }
+function cached(key, ttl, keep, fn) {
+  const c = store.get(key) || {}; store.set(key, c); const age = Date.now() - (c.at || 0);
+  if (c.val && age < ttl) return c.val;
+  c.run ||= fn().then(v => { c.val = v; c.at = Date.now(); return v; }).finally(() => { c.run = null; });
+  return c.run.catch(e => { if (c.val && age < keep) return c.val; throw e; });
+}
+const MIN = 6e4, HOUR = 36e5;
+
+async function loadLive() {
+  const sites = {}; let next = SRC.ocpdb, newest = '';
+  for (let n = 0; next && n < 10; n++) {
+    const d = await get(next);
+    for (const l of d.items) {
+      let f = 0, t = 0, x = 0, known = 0, ts = '';
+      for (const p of l.charging_pool || []) for (const e of p.evses || []) {
+        if (e.status === 'REMOVED' || e.status === 'PLANNED') continue; t++;
+        if (!['UNKNOWN', 'STATIC'].includes(e.status)) known++;
+        if (e.status === 'AVAILABLE') f++; if (e.status === 'OUTOFORDER' || e.status === 'INOPERATIVE') x++;
+        if ((e.status_last_updated || '') > ts) ts = e.status_last_updated;
+      }
+      if (known) sites[l.original_id] = { f, t, x, ts };
+      if (ts > newest) newest = ts;
+    }
+    next = d.items.length && d.next_path ? new URL(d.next_path, SRC.ocpdb).href : null;
+  }
+  return { at: new Date().toISOString(), newest, sites };
+}
+const hour = s => +s.slice(0, 2) + +s.slice(3, 5) / 60;
+function bands(p) { const m = []; for (const t of p.tou || []) { const b = [+hour(t.start).toFixed(2), ...t.rates]; if (!m.length || m.at(-1).slice(1).join() !== b.slice(1).join()) m.push(b); } return m.length > 1 ? m : [[0, ...(m[0]?.slice(1) || p.rates)]]; }
+async function loadPrices() {
+  const d = Object.values(await get(SRC.prices, 60000)); if (d.length < 500) throw Error('Preisliste unvollständig');
+  let day = ''; const sites = d.filter(s => s.prices?.member && s.prices?.user).map(s => { if (s.updatedAt > day) day = s.updatedAt; return { id: s.locationGUID, t: s.trtId, n: s.name, c: s.countryCode, a: s.location.latitude, o: s.location.longitude, k: s.power, s: s.stalls, cur: s.prices.member.currency, u: s.prices.member.metric, m: bands(s.prices.member), x: bands(s.prices.user) }; });
+  return { stand: new Date(day).toLocaleDateString('de-DE'), sites };
+}
+async function loadRoute(a, b) {
+  const d = await get(`${SRC.osrm}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&annotations=distance,duration`);
+  const r = d.routes?.[0]; if (!r) throw Error('keine Route');
+  const c = r.geometry.coordinates, D = r.legs.flatMap(l => l.annotation.distance), T = r.legs.flatMap(l => l.annotation.duration), out = { p: [], km: [], h: [], e: [] };
+  let km = 0, h = 0, lastKm = -1; const fd = r.distance / 1000 / (D.reduce((x, y) => x + y, 0) || 1), ft = r.duration / 3600 / (T.reduce((x, y) => x + y, 0) || 1);
+  c.forEach((q, i) => { if (i) { km += (D[i - 1] || 0) * fd; h += (T[i - 1] || 0) * ft; } if (km - lastKm > .15 || i === c.length - 1) { out.p.push([q[1], q[0]]); out.km.push(+km.toFixed(3)); out.h.push(+h.toFixed(5)); lastKm = km; } });
+  out.e = out.km; return out;
+}
+// Adressen: Photon (Vorschläge beim Tippen), sonst swisstopo (Schweiz); Nominatim nur auf Enter, weil dort keine Vorschläge erlaubt sind
+const uniq = a => a.filter((x, i) => x && a.indexOf(x) === i).join(', ');
+const photon = async s => (await get(`${SRC.photon}/api/?lang=de&limit=7&q=${encodeURIComponent(s)}`, 7000)).features.map(f => { const p = f.properties, st = p.street ? p.street + (p.housenumber ? ' ' + p.housenumber : '') : p.name || ''; return { n: uniq([p.name !== p.street ? p.name : '', st, p.city || p.town || p.village]), d: uniq([p.postcode, p.state, p.countrycode]), c: p.countrycode, nr: !!p.housenumber, a: f.geometry.coordinates[1], o: f.geometry.coordinates[0] }; });
+const plain = s => s.toLowerCase().replace(/<[^>]+>/g, ' ').replace(/ß/g, 'ss').replace(/str\.|straße/g, 'strasse').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); // Schweizer Treffer nur, wenn alle Wörter passen
+const swiss = async s => (await get(`${SRC.swiss}/rest/services/api/SearchServer?type=locations&origins=address&sr=4326&limit=5&searchText=${encodeURIComponent(s)}`, 7000)).results.filter(r => { const t = plain(r.attrs.label).split(' '); return plain(s).split(' ').every(w => ['schweiz', 'ch'].includes(w) || t.some(x => /^\d/.test(w) ? x === w : x.startsWith(w))); }).map(r => ({ n: r.attrs.label.replace(/ <b>/, ', ').replace(/<[^>]+>/g, ''), d: 'Schweiz', c: 'CH', nr: true, a: r.attrs.lat, o: r.attrs.lon }));
+const nominatim = async s => (await get(`${SRC.nominatim}/search?format=jsonv2&addressdetails=1&accept-language=de&limit=5&q=${encodeURIComponent(s)}`, 9000)).map(r => { const p = r.address || {}, city = p.city || p.town || p.village || p.municipality; return { n: uniq([p.road ? p.road + (p.house_number ? ' ' + p.house_number : '') : r.name, city]), d: uniq([p.postcode, p.state, (p.country_code || '').toUpperCase()]), c: (p.country_code || '').toUpperCase(), nr: !!p.house_number, a: +r.lat, o: +r.lon }; });
+async function geocode(s, full) {
+  let list = [], failed = 0; const wantsNr = /\d/.test(s);
+  for (const f of full ? [photon, swiss, nominatim] : [photon, swiss]) {
+    try { const r = await f(s); list = wantsNr ? [...list, ...r].sort((a, b) => b.nr - a.nr) : [...list, ...r]; } catch (e) { failed++; console.error('Adresssuche', f.name, e.message); }
+    if (wantsNr ? list.some(x => x.nr) : list.length) break;
+  }
+  if (!list.length && failed) throw Error('Adresssuche nicht erreichbar');
+  return { list: list.slice(0, 7) };
+}
+const point = s => { const p = (s || '').split(',').map(Number); if (p.length !== 2 || !p.every(Number.isFinite) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 180) throw Object.assign(Error('Koordinaten fehlen'), { code: 400 }); return p; };
+export const API = {
+  status: () => ({ app: 'ladekurs' }),
+  live: () => cached('live', 90e3, 15 * MIN, loadLive),
+  chargers: () => cached('prices', 6 * HOUR, 72 * HOUR, loadPrices),
+  rates: () => cached('rates', 12 * HOUR, 240 * HOUR, async () => ({ EUR: 1, ...(await get(SRC.rates)).rates })),
+  route: q => { const a = point(q.get('from')), b = point(q.get('to')); return cached('r' + a + b, 24 * HOUR, 48 * HOUR, () => loadRoute(a, b)); },
+  geocode: q => { const s = (q.get('q') || '').trim().slice(0, 140), full = q.has('full'); return s.length < 3 ? { list: [] } : cached('g' + full + s.toLowerCase(), 24 * HOUR, 48 * HOUR, () => geocode(s, full)); },
+  health: async () => Object.fromEntries(await Promise.all(Object.entries(CHECKS).map(async ([k, f]) => [k, await f().then(() => 'ok', e => e.message)]))),
+};
+export const CHECKS = { Belegung: () => API.live(), Preise: () => API.chargers(), Route: () => API.route(new URLSearchParams('from=48.137,11.575&to=48.37,10.9')), Adressen: () => photon('Marienplatz 8 München'), Wechselkurse: () => API.rates() };

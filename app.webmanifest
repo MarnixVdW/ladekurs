@@ -1,0 +1,17 @@
+{
+ "name": "Ladekurs",
+ "short_name": "Ladekurs",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "lang": "de",
+ "background_color": "#ffffff",
+ "theme_color": "#ffffff",
+ "icons": [
+  {
+   "src": "icon.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}

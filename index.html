@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ladekurs</title>
+<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ladekurs"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
+<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten und markiert feste und variable Tarife auf einer Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#0b0d10,#f2f4f7);--mut:light-dark(#565d66,#a3abb6);--line:light-dark(#d9dde2,#2b323c);--field:light-dark(#f1f3f5,#1a2029);
+--red:#e6261f;--fix:light-dark(#0a5cff,#5b93ff);--var:#ffb400;--sea:light-dark(#dfe9f3,#0a0d12);--land:light-dark(#fbfbf9,#1b212a);--road:light-dark(#b9c0c8,#465160)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,p{margin:0}h1{font-size:32px;font-weight:800;line-height:1.05}h2{font-size:19px;font-weight:800}
+small,.m{color:var(--mut);font-size:14px}a{color:var(--fix)}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;height:44px;border:1.5px solid transparent;border-radius:8px;background:var(--field);padding:0 9px}
+button{min-height:44px;border:0;border-radius:8px;background:var(--field);padding:0 14px;font-weight:600;cursor:pointer}
+:focus-visible{outline:3px solid var(--fix);outline-offset:1px}
+.app{display:grid;grid-template-columns:350px minmax(0,1fr) 390px;height:100vh;height:100dvh}
+.form,.res{overflow-y:auto;padding:18px 18px 28px}
+@media(max-width:1179px){.app{height:auto;grid-template-columns:minmax(0,330px) minmax(0,1fr)}.map{grid-column:1/-1;grid-row:1;height:46vh;min-height:330px}.form,.res{overflow:visible}}
+@media(max-width:699px){.app{grid-template-columns:minmax(0,1fr)}.map{height:40vh;min-height:280px}.form,.res{padding-inline:16px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<main class="app">
+
+<style>
+.form>*+*{margin-top:14px}label{display:block;font-size:14px;font-weight:600}label>input,label>select{margin-top:4px;font-size:16px;font-weight:400}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end}
+.dp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}.ft{position:relative;padding-left:26px;display:grid;gap:10px}.ft::before{content:"";position:absolute;left:6px;top:46px;bottom:22px;width:6px;background:var(--red)}
+.ac{position:relative}.ac::before{content:"";position:absolute;left:-26px;bottom:13px;width:18px;height:18px;border:4px solid var(--ink);border-radius:50%;background:var(--bg)}
+.ac ul{position:absolute;z-index:1200;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0003;max-height:300px;overflow:auto}
+.ac li{padding:10px;border-radius:7px;cursor:pointer;font-weight:500}.ac li[aria-selected=true],.ac li:hover{background:var(--field)}
+.go{width:100%;background:var(--red);color:#fff;font-weight:800;font-size:17px;min-height:50px}
+.range{background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 14px}.range b{display:block;font-size:34px;font-weight:800;line-height:1.1}
+details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointer;font-weight:600;padding:10px 0}details>div{display:grid;gap:12px}
+.state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
+</style>
+<form class="form" id="form" autocomplete="off">
+  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen.</p></div>
+  <p class="state" id="state">Daten werden geladen …</p>
+  <div class="ft">
+    <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
+    <div class="ac"><label for="to">Ziel</label><input id="to" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="to-l"><ul id="to-l" role="listbox" hidden></ul></div>
+  </div>
+  <div class="dp"><label>Abfahrt<input id="dep" type="datetime-local"></label><button type="button" id="swap" aria-label="Start und Ziel tauschen">Tauschen</button></div>
+  <label>Fahrzeug<select id="car"></select></label>
+  <div class="g2">
+    <label>Akku nutzbar (kWh)<input id="kwh" type="number" min="15" max="250" step="0.5" inputmode="decimal"></label>
+    <label>kWh pro 100 km<input id="use" type="number" min="8" max="60" step="0.5" inputmode="decimal"></label>
+    <label>Akku am Start (%)<input id="soc" type="number" min="5" max="100" inputmode="numeric"></label>
+    <label>Wetter<select id="temp"><option value="1">mild (ab 15 °C)<option value="1.1">kühl (0–15 °C)<option value="1.25">Frost (unter 0 °C)</select></label>
+  </div>
+  <div class="range" aria-live="polite"><b id="rg">–</b><span id="rgt"></span></div>
+  <label>Dein Tarif<select id="tar"><option value="m">Tesla oder mit Supercharging-Abo<option value="x">Andere Marke ohne Abo</select></label>
+  <label>Planen nach<select id="goal"><option value="mix">ausgewogen<option value="fast">kurze Zeit<option value="cheap">wenig Kosten</select></label>
+  <button class="go">Route berechnen</button>
+  <details><summary>Weitere Einstellungen</summary><div>
+    <div class="g2">
+      <label>Reserve beim Laden (%)<input id="reserve" type="number" min="0" max="50"></label>
+      <label>Akku am Ziel (%)<input id="arrive" type="number" min="0" max="90"></label>
+      <label>Laden bis höchstens (%)<input id="max" type="number" min="30" max="100" step="5"></label>
+      <label>Ladeleistung Auto (kW)<input id="kw" type="number" min="20" max="400"></label>
+      <label>Strom zu Hause (pro kWh)<input id="home" type="number" min="0" max="2" step="0.01"></label>
+      <label>Währung<select id="cur"><option>EUR<option>CHF</select></label>
+      <label>Abstand zur Route<select id="off"><option value="3">bis 3 km<option value="6">bis 6 km<option value="12">bis 12 km</select></label>
+      <label>Säulen<select id="only"><option value="">alle Tarife<option value="fix">nur fester Tarif</select></label>
+    </div>
+    <p class="m">Fahrzeugwerte sind Richtwerte für die Autobahn. Trag deine eigenen ein, dann stimmt die Planung besser.</p>
+  </div></details>
+</form>
+
+<style>
+.map{position:relative;background:var(--sea)}#map{position:absolute;inset:0;background:var(--sea);font:inherit;z-index:0}
+.key{position:absolute;z-index:500;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 24px)}
+.key label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 13px;background:var(--bg);border-radius:10px;box-shadow:0 2px 10px #0003;cursor:pointer}.key input{position:absolute;opacity:0;width:1px;height:1px}
+.key label:has(:focus-visible){outline:3px solid var(--fix)}.key label:not(:has(:checked)){opacity:.55;text-decoration:line-through}
+.i{display:inline-block;flex:none;width:15px;height:15px;border-radius:50%;background:var(--fix);border:2px solid var(--bg);box-shadow:0 0 0 1.5px var(--ink)}.i.v{border-radius:2px;background:var(--var);transform:rotate(45deg) scale(.86)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--bg);color:var(--ink)}.leaflet-popup-content{margin:14px 16px;font:15px/1.45 Figtree,system-ui,sans-serif;width:270px!important}.leaflet-popup-content p{margin:4px 0}
+.leaflet-bar a{background:var(--bg);color:var(--ink);border-color:var(--line)}.leaflet-control-attribution{font-size:13px!important}
+.leaflet-container .leaflet-control-attribution{background:var(--bg);color:var(--mut)}
+.pop b{font-size:17px}.bars{display:flex;align-items:flex-end;gap:1px;height:56px;margin-top:8px}.bars i{flex:1;background:var(--fix)}.bars.v i{background:var(--var)}.bars i.now{background:var(--red)}
+.ax{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+.num{background:var(--red);color:#fff;border:3px solid #fff;border-radius:50%;font-weight:800;text-align:center;line-height:24px;font-size:15px;box-shadow:0 1px 5px #0006}
+.end{background:#fff;border:6px solid #0b0d10;border-radius:50%}
+.cnt{font:800 13px/18px Figtree,system-ui;background:var(--bg);color:var(--ink);border:1.5px solid var(--ink);border-radius:5px;text-align:center;white-space:nowrap}.cnt.old{opacity:.6;font-weight:500;border-style:dashed}
+</style>
+<section class="map" aria-label="Karte"><div id="map"></div>
+  <div class="key"><label><input type="checkbox" id="k-fix" checked><span class="i"></span>Fester Tarif <span class="m" id="n-fix"></span></label><label><input type="checkbox" id="k-var" checked><span class="i v"></span>Variabler Tarif <span class="m" id="n-var"></span></label></div>
+</section>
+
+<style>
+.big{font-size:52px;font-weight:800;line-height:1}.facts{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:10px;margin:14px 0 6px}.facts b{display:block;font-size:20px;font-weight:800}
+.trip{list-style:none;margin:16px 0 0;padding:0;position:relative}
+.trip li{position:relative;padding:0 0 0 42px}.trip li::before{content:"";position:absolute;left:11px;top:0;bottom:0;width:8px;background:var(--red)}.trip li:first-child::before{top:12px}.trip li:last-child::before{bottom:auto;height:12px}
+.trip .n{position:absolute;left:1px;top:0;width:28px;height:28px;border-radius:50%;background:var(--bg);border:5px solid var(--ink);font-weight:800;font-size:14px;display:grid;place-items:center}
+.trip .d{padding-block:10px 14px;font-size:14px;color:var(--mut)}
+.st{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}.st h3{font-size:17px;font-weight:800;line-height:1.25;margin:2px 0}.st>b{font-size:19px;font-weight:800}
+.tag{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:600}.st p{grid-column:1/-1}
+.soc{grid-column:1/-1;height:24px;border-radius:6px;background:var(--field);position:relative;overflow:hidden;margin:5px 0;font-size:13px;font-weight:600}.soc i{position:absolute;inset-block:0;background:var(--line)}.soc i+i{background:#00a05a}.soc>span{position:absolute;inset:0;padding:3px 8px;display:flex;justify-content:space-between}
+.x{display:inline-flex;align-items:center;min-height:44px;font-weight:600;text-decoration:none;padding:0;background:none;color:var(--fix);font-size:14px;margin-right:18px}
+.free{color:light-dark(#007a45,#3ccf8c);font-weight:600}.warn{border-left:0;background:var(--var);color:#0b0d10;border-radius:10px;padding:12px 14px;margin-top:12px}
+.act{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}
+#phone{border-block:1.5px solid var(--line);padding:16px 0 14px;margin-top:14px}.ph{display:flex;gap:16px;align-items:center;margin-top:10px}.ph .btn{margin-top:10px}.qr{flex:none;width:164px;border-radius:10px;overflow:hidden}.qr svg{display:block}#phone .act{margin:12px 0 8px}.legs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.legs [aria-pressed=true]{background:var(--ink);color:var(--bg)}@media(max-width:699px){.qr,.wide{display:none}}.own{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;padding-bottom:6px}.own[hidden]{display:none}.own p{grid-column:1/-1}#chart{width:100%;height:120px;display:block;margin-top:6px}#chart text{font-size:13px;fill:var(--mut)}
+.src{margin-top:18px;border-top:1.5px solid var(--line);padding-top:12px}.src p+p{margin-top:8px}
+</style>
+<section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
+</main>
+
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js"></script><script src="planner.js"></script><script src="app.js"></script>
+</body></html>
