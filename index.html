@@ -2,7 +2,7 @@
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ladekurs</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ladekurs"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
-<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten und markiert feste und variable Tarife auf einer Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
+<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten, markiert feste und variable Tarife, rechnet Wetter und Berge ein, plant Hin- und Rückfahrt, sucht die günstigste Abfahrtszeit, lässt Stationen tauschen und zeigt die Reichweite ab einem Supercharger als Welle auf der Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
 <style>
@@ -27,7 +27,7 @@ button{min-height:44px;border:0;border-radius:8px;background:var(--field);paddin
 
 <style>
 .form>*+*{margin-top:14px}label{display:block;font-size:14px;font-weight:600}label>input,label>select{margin-top:4px;font-size:16px;font-weight:400}
-.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end}
+#back:not([hidden]){display:grid;gap:12px}.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end}
 .dp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}.ft{position:relative;padding-left:26px;display:grid;gap:10px}.ft::before{content:"";position:absolute;left:6px;top:46px;bottom:22px;width:6px;background:var(--red)}
 .ac{position:relative}.ac::before{content:"";position:absolute;left:-26px;bottom:13px;width:18px;height:18px;border:4px solid var(--ink);border-radius:50%;background:var(--bg)}
 .ac ul{position:absolute;z-index:1200;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;box-shadow:0 10px 30px #0003;max-height:300px;overflow:auto}
@@ -45,12 +45,14 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
     <div class="ac"><label for="to">Ziel</label><input id="to" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="to-l"><ul id="to-l" role="listbox" hidden></ul></div>
   </div>
   <div class="dp"><label>Abfahrt<input id="dep" type="datetime-local"></label><button type="button" id="swap" aria-label="Start und Ziel tauschen">Tauschen</button></div>
+  <label>Fahrt<select id="round"><option value="">nur Hinfahrt<option value="1">Hin- und Rückfahrt</select></label>
+  <div id="back" hidden><label>Rückfahrt ab<input id="rdep" type="datetime-local"></label><div class="g2"><label>Am Ziel laden bis (%)<input id="stay" type="number" min="0" max="100" step="5" inputmode="numeric"></label><label>Strom dort (pro kWh)<input id="stayp" type="number" min="0" max="2" step="0.01" inputmode="decimal"></label></div><p class="m">0 % heißt: Du lädst am Ziel nicht.</p></div>
   <label>Fahrzeug<select id="car"></select></label>
   <div class="g2">
     <label>Akku nutzbar (kWh)<input id="kwh" type="number" min="15" max="250" step="0.5" inputmode="decimal"></label>
     <label>kWh pro 100 km<input id="use" type="number" min="8" max="60" step="0.5" inputmode="decimal"></label>
     <label>Akku am Start (%)<input id="soc" type="number" min="5" max="100" inputmode="numeric"></label>
-    <label>Wetter<select id="temp"><option value="1">mild (ab 15 °C)<option value="1.1">kühl (0–15 °C)<option value="1.25">Frost (unter 0 °C)</select></label>
+    <label>Wetter<select id="temp"><option value="auto">Vorhersage<option value="1">mild (ab 15 °C)<option value="1.1">kühl (0–15 °C)<option value="1.25">Frost (unter 0 °C)</select></label>
   </div>
   <div class="range" aria-live="polite"><b id="rg">–</b><span id="rgt"></span></div>
   <label>Dein Tarif<select id="tar"><option value="m">Tesla oder mit Supercharging-Abo<option value="x">Andere Marke ohne Abo</select></label>
@@ -85,8 +87,13 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .num{background:var(--red);color:#fff;border:3px solid #fff;border-radius:50%;font-weight:800;text-align:center;line-height:24px;font-size:15px;box-shadow:0 1px 5px #0006}
 .end{background:#fff;border:6px solid #0b0d10;border-radius:50%}
 .cnt{font:800 13px/18px Figtree,system-ui;background:var(--bg);color:var(--ink);border:1.5px solid var(--ink);border-radius:5px;text-align:center;white-space:nowrap}.cnt.old{opacity:.6;font-weight:500;border-style:dashed}
+.pb{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.pb button{font-size:14px;padding:0 10px}
+.w{position:absolute;z-index:600;left:12px;top:12px;width:min(330px,calc(100% - 76px));background:var(--bg);border-radius:12px;box-shadow:0 3px 16px #0004;padding:10px 14px 12px}.w[hidden]{display:none}.w header{display:flex;gap:8px;align-items:center;justify-content:space-between;font-weight:600}.w #w-x{min-height:44px;min-width:44px;margin:-8px -12px -8px 0;background:none;font-size:20px}
+.w #w-n{font-size:28px;font-weight:800;line-height:1.1;color:light-dark(#007a45,#3ccf8c)}.w #w-n.low{color:light-dark(#c41711,#ff7a74)}.w p{font-size:14px;color:var(--mut)}.w input{height:44px;padding:0;background:none;accent-color:#00a05a}.w #w-b{display:flex;flex-wrap:wrap;gap:6px}.w #w-b button{font-size:14px;padding:0 10px}.w [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+@media(max-width:699px){.map:has(.w:not([hidden])){height:auto}.map:has(.w:not([hidden])) #map{position:relative;height:46vh;min-height:300px}.map:has(.w:not([hidden])) .key{display:none}.w{position:static;width:100%;border-radius:0;box-shadow:none;padding:8px 16px 12px;border-bottom:1.5px solid var(--line)}}
 </style>
 <section class="map" aria-label="Karte"><div id="map"></div>
+  <div class="w" id="w" hidden><header><span>Reichweite ab <span id="w-t"></span></span><button type="button" id="w-x" aria-label="Reichweite schließen">✕</button></header><div id="w-n"></div><p id="w-d"></p><input type="range" id="w-soc" min="1" max="100" aria-label="Akkustand beim Losfahren in Prozent"><div id="w-b"></div></div>
   <div class="key"><label><input type="checkbox" id="k-fix" checked><span class="i"></span>Fester Tarif <span class="m" id="n-fix"></span></label><label><input type="checkbox" id="k-var" checked><span class="i v"></span>Variabler Tarif <span class="m" id="n-var"></span></label></div>
 </section>
 
@@ -104,6 +111,11 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .act{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:8px;background:var(--ink);color:var(--bg);font-weight:600;text-decoration:none}
 #phone{border-block:1.5px solid var(--line);padding:16px 0 14px;margin-top:14px}.ph{display:flex;gap:16px;align-items:center;margin-top:10px}.ph .btn{margin-top:10px}.qr{flex:none;width:164px;border-radius:10px;overflow:hidden}.qr svg{display:block}#phone .act{margin:12px 0 8px}.legs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.legs [aria-pressed=true]{background:var(--ink);color:var(--bg)}@media(max-width:699px){.qr,.wide{display:none}}.own{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;padding-bottom:6px}.own[hidden]{display:none}.own p{grid-column:1/-1}#chart{width:100%;height:120px;display:block;margin-top:6px}#chart text{font-size:13px;fill:var(--mut)}
 .src{margin-top:18px;border-top:1.5px solid var(--line);padding-top:12px}.src p+p{margin-top:8px}
+.vars{background:var(--field);border-radius:12px;padding:12px 14px;margin-top:12px}.vars>div{display:grid;gap:8px;margin-top:10px}.vars button{background:var(--bg);display:grid;text-align:left;padding:8px 12px;font-weight:400}.vars button b{font-weight:800}.vars [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.chg{margin-top:16px}.chg>div{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}.chg label{margin-top:8px}.chg>div button{font-size:14px;text-align:left}.chg input{margin-top:4px}
+.alt{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;padding:8px 12px;font-weight:400}.alt small{display:block}.alts{display:grid;gap:6px;grid-column:1/-1}.alts[hidden]{display:none}.st .pb{grid-column:1/-1}
+.busy{opacity:.45}.rt{margin-bottom:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.two button{display:grid;text-align:left;padding:8px 12px;font-weight:400;font-size:14px}.two b{font-size:16px;font-weight:800}.two [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.cond{margin-top:8px;font-size:15px}.bst{margin-top:14px}.bst #best{margin-top:8px}.hrs{display:flex;gap:2px;height:96px;margin-top:10px}.hrs button{flex:1;min-height:0;padding:0;border-radius:4px;display:flex;align-items:flex-end;background:none}.hrs i{display:block;width:100%;background:light-dark(#aeb6bf,#566070);border-radius:3px 3px 0 0}.hrs .now i{background:var(--ink)}.hrs .min i{background:#00a05a}.hrs [aria-pressed=true]{background:var(--field);box-shadow:0 3px 0 var(--red)}.bst .go{margin-top:10px;font-size:16px}
 </style>
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>

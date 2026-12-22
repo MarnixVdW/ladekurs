@@ -1,5 +1,5 @@
 // Speichert die App-Dateien, damit Ladekurs auch ohne Netz startet. Erst Netz, dann Speicher.
-const NAME = 'ladekurs-1', FILES = ['./', 'app.js', 'planner.js', 'qrcode.js', 'sources.js', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'data/chargers.json', 'data/cities.json', 'data/roads.json', 'data/land.json', 'data/lakes.json', 'icon.png', 'app.webmanifest'];
+const NAME = 'ladekurs-3', FILES = ['./', 'app.js', 'planner.js', 'qrcode.js', 'sources.js', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'data/chargers.json', 'data/cities.json', 'data/roads.json', 'data/land.json', 'data/lakes.json', 'icon.png', 'app.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

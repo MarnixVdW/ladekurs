@@ -7,6 +7,7 @@ const SRC = {
   photon: env.PHOTON_URL || 'https://photon.komoot.io',
   nominatim: env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
   swiss: env.SWISS_URL || 'https://api3.geo.admin.ch',
+  meteo: env.METEO_URL || 'https://api.open-meteo.com',
   rates: env.RATES_URL || 'https://api.frankfurter.dev/v1/latest',
 };
 const get = async (u, ms = 25000) => { const r = await fetch(u, { headers: globalThis.process ? { 'User-Agent': 'Ladekurs/0.2 (privater Prototyp)' } : {}, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw Error(r.status + ' ' + new URL(u).host); return r.json(); };
@@ -71,6 +72,13 @@ async function geocode(s, full) {
   if (!list.length && failed) throw Error('Adresssuche nicht erreichbar');
   return { list: list.slice(0, 7) };
 }
+// Höhe (Copernicus GLO-90) und Wetter von Open-Meteo; pts = "lat,lon;lat,lon"
+const many = s => { const p = (s || '').split(';').map(x => x.split(',').map(Number)); if (!p.length || p.length > 100 || p.some(x => x.length !== 2 || !x.every(Number.isFinite))) throw Object.assign(Error('Koordinaten fehlen'), { code: 400 }); return `latitude=${p.map(x => x[0])}&longitude=${p.map(x => x[1])}`; };
+async function loadWeather(pts, from, to) {
+  if (![from, to].every(x => /^\d{4}-\d\d-\d\dT\d\d:00$/.test(x || ''))) throw Object.assign(Error('Zeit fehlt'), { code: 400 });
+  const d = await get(`${SRC.meteo}/v1/forecast?${many(pts)}&hourly=temperature_2m,wind_speed_10m,wind_direction_10m&start_hour=${from}&end_hour=${to}&timezone=UTC`, 12000);
+  return [d].flat().map(x => { const h = x.hourly, r = Math.PI / 180; return { T: h.temperature_2m, U: h.wind_speed_10m.map((w, i) => -w * Math.sin(h.wind_direction_10m[i] * r)), V: h.wind_speed_10m.map((w, i) => -w * Math.cos(h.wind_direction_10m[i] * r)) }; });
+}
 const point = s => { const p = (s || '').split(',').map(Number); if (p.length !== 2 || !p.every(Number.isFinite) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 180) throw Object.assign(Error('Koordinaten fehlen'), { code: 400 }); return p; };
 export const API = {
   status: () => ({ app: 'ladekurs' }),
@@ -78,7 +86,9 @@ export const API = {
   chargers: () => cached('prices', 6 * HOUR, 72 * HOUR, loadPrices),
   rates: () => cached('rates', 12 * HOUR, 240 * HOUR, async () => ({ EUR: 1, ...(await get(SRC.rates)).rates })),
   route: q => { const a = point(q.get('from')), b = point(q.get('to')); return cached('r' + a + b, 24 * HOUR, 48 * HOUR, () => loadRoute(a, b)); },
+  elevation: q => { const p = q.get('pts'); return cached('ge' + p, 720 * HOUR, 9000 * HOUR, async () => (await get(`${SRC.meteo}/v1/elevation?${many(p)}`, 12000)).elevation.map(x => Number.isFinite(x) ? x : 0)); },
+  weather: q => { const p = q.get('pts'), a = q.get('from'), b = q.get('to'); return cached('gw' + p + a + b, HOUR, 6 * HOUR, () => loadWeather(p, a, b)); },
   geocode: q => { const s = (q.get('q') || '').trim().slice(0, 140), full = q.has('full'); return s.length < 3 ? { list: [] } : cached('g' + full + s.toLowerCase(), 24 * HOUR, 48 * HOUR, () => geocode(s, full)); },
   health: async () => Object.fromEntries(await Promise.all(Object.entries(CHECKS).map(async ([k, f]) => [k, await f().then(() => 'ok', e => e.message)]))),
 };
-export const CHECKS = { Belegung: () => API.live(), Preise: () => API.chargers(), Route: () => API.route(new URLSearchParams('from=48.137,11.575&to=48.37,10.9')), Adressen: () => photon('Marienplatz 8 München'), Wechselkurse: () => API.rates() };
+export const CHECKS = { Belegung: () => API.live(), Preise: () => API.chargers(), Route: () => API.route(new URLSearchParams('from=48.137,11.575&to=48.37,10.9')), Adressen: () => photon('Marienplatz 8 München'), Wechselkurse: () => API.rates(), 'Höhe und Wetter': () => API.elevation(new URLSearchParams('pts=48.14,11.58')) };

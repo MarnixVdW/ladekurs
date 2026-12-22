@@ -103,42 +103,138 @@
     const per = car.use * (o.temp || 1) / 100 / car.kwh * 100;     // Prozentpunkte je km
     const N = cand.length, last = rt.km.length - 1;
     const P = [{ off: 0, km: 0, h: 0, e: 0 }, ...cand, { off: 0, km: rt.km[last], h: rt.h[last], e: rt.e[last] }];
+    // höchster Verbrauchsstand zwischen zwei Stationen: über einen Pass muss der Akku auch oben reichen
+    const top = []; { let k = 0; P.forEach((Y, j) => { let m = -Infinity; while (k <= last && rt.km[k] <= Y.km) m = Math.max(m, rt.e[k++]); top[j] = Math.max(m, Y.e); }); }
     const L = P.map(() => new Map()); L[0].set(o.start, { soc: o.start, c: 0, t: 0, m: 0 });
     // Ladezeit-Tabelle je Säulenleistung
     const tab = {}; const T = kw => tab[kw] || (tab[kw] = (() => { const a = [0], b = [[0, 0, 0]]; for (let i = 0; i < 100; i++) { const p = power(i + .5, car, kw), d = car.kwh / 100 / p; a.push(a[i] + d); const z = p <= 60 ? 0 : p <= 100 ? 1 : 2, n = b[i].slice(); n[z] += d * 60; b.push(n); } return { a, b }; })());
     const at = (a, s) => { const i = Math.min(99, Math.floor(s)); return a[i] + (a[i + 1] - a[i]) * (s - i); };
     let best = null, reach = 0;
     for (let i = 0; i <= N; i++) {
-      const X = P[i], labs = [...L[i].values()].sort((a, b) => b.soc - a.soc); let lo = Infinity;
+      const X = P[i], labs = [...L[i].values()].sort((a, b) => b.soc - a.soc); let lo = Infinity;   // P[i].pin: hier muss angehalten werden
       for (const l of labs) {
         if (l.c >= lo) continue; lo = l.c;
         const opts = [];
         if (!i) opts.push({ d: l.soc, t: 0, m: 0 });
         else {
-          const s = X.s, hr = localHour(s, o.base, l.t, o.tz0), r = rateAt(s, o.tar, hr), tb = T(s.k), fx = o.fx[s.cur] || 1, w = o.wait ? o.wait(s, l.t) : 0;
+          const s = X.s, hr = localHour(s, o.base, l.t, o.tz0), r = rateAt(s, o.tar, hr), tb = T(s.k), fx = o.fx[s.cur] || 1, w0 = o.wait ? o.wait(s, l.t) : 0, w = X.pin ? Math.min(w0, .25) : w0;
           if (w < 9) for (let d = Math.ceil((l.soc + 5) / 5) * 5; d <= o.max; d += 5) {
             const h = at(tb.a, d) - at(tb.a, l.soc), kwh = (d - l.soc) / 100 * car.kwh * LOSS;
             let m = 0; if (s.u === 'min') { for (let z = 0; z < 3; z++) m += (at(tb.b.map(q => q[z]), d) - at(tb.b.map(q => q[z]), l.soc)) * (r[1 + z] || r[1]); } else m = kwh * r[1];
             opts.push({ d, t: h + w + 5 / 60, w, ch: h, kwh, m: m / fx, orig: m, rate: r, hr });
           }
+          if (X.pin && !opts.length) opts.push({ d: l.soc, t: 5 / 60, w: 0, ch: 0, kwh: 0, m: 0, orig: 0, rate: r, hr });
         }
-        for (const q of opts) for (let j = i + 1; j <= N + 1; j++) {
+        for (const q of opts) for (let j = i + 1, pk = X.e; j <= N + 1; j++) {
+          if (j > i + 1 && P[j - 1].pin) break;
           const Y = P[j], km = Y.km - X.km + X.off + Y.off, soc = q.d - (Y.e - X.e + X.off + Y.off) * per, end = j > N;
-          if (q.d - (Y.e - X.e) * per < 0) break;
+          pk = Math.max(pk, top[j]); if (q.d - (pk - X.e + X.off) * per < o.reserve * .4) break;
           if (soc < (end ? o.arrive : o.reserve)) continue;
-          const dh = Y.h - X.h + (X.off + Y.off) / 45, t = l.t + q.t + dh, m = l.m + q.m, c = t * o.vot + m * o.money, k = Math.round(soc * 2);
+          const dh = Y.h - X.h + (X.off + Y.off) / 45, t = l.t + q.t + dh, m = l.m + q.m, pen = (l.pen || 0) + (i && o.penalty && isVar(X.s) ? o.penalty : 0), c = t * o.vot + m * o.money + pen, k = Math.round(soc * 2);
           reach = Math.max(reach, Y.km);
           const old = L[j].get(k); if (old && old.c <= c) continue;
-          const lab = { soc, c, t, m, from: l, i, q, km, dh };
+          const lab = { soc, c, t, m, pen, from: l, i, q, km, dh };
           if (end) { if (!best || c < best.c) best = lab; } else L[j].set(k, lab);
         }
       }
     }
     if (!best) return { ok: false, reach };
     const legs = []; for (let l = best; l.from; l = l.from) legs.unshift(l);
-    const stops = legs.slice(1).map((l, n) => ({ s: P[l.i].s, pos: P[l.i].km, off: P[l.i].off, arr: l.from.soc, dep: l.q.d, at: l.from.t, min: l.q.ch * 60, wait: l.q.w * 60, kwh: l.q.kwh, eur: l.q.m, orig: l.q.orig, rate: l.q.rate, hr: l.q.hr, legKm: legs[n].km, legH: legs[n].dh }));
+    const stops = legs.slice(1).map((l, n) => ({ pin: !!P[l.i].pin, s: P[l.i].s, pos: P[l.i].km, off: P[l.i].off, arr: l.from.soc, dep: l.q.d, at: l.from.t, min: l.q.ch * 60, wait: l.q.w * 60, kwh: l.q.kwh, eur: l.q.m, orig: l.q.orig, rate: l.q.rate, hr: l.q.hr, legKm: legs[n].km, legH: legs[n].dh }));
     const tail = legs[legs.length - 1];
     return { ok: true, stops, soc: best.soc, h: best.t, eur: best.m, km: legs.reduce((a, l) => a + l.km, 0), drive: legs.reduce((a, l) => a + l.dh, 0), tail: { km: tail.km, h: tail.dh }, per };
   }
-  G.Ladekurs = { dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
+  /* ---------- Teilstrecken verbinden; marks = Kilometerstand an jedem Zwischenziel ---------- */
+  function join(legs) {
+    const out = { p: [], km: [], h: [], e: [], marks: [], ele: legs.every(l => l.ele) ? [] : null }; let km = 0, h = 0, e = 0;
+    legs.forEach((l, n) => { l.p.forEach((q, i) => { if (n && !i) return; out.p.push(q); out.km.push(km + l.km[i]); out.h.push(h + l.h[i]); out.e.push(e + l.e[i]); }); out.ele?.push(...l.ele.map(x => ({ ...x, km: x.km + km }))); const z = l.p.length - 1; km += l.km[z]; h += l.h[z]; e += l.e[z]; if (n < legs.length - 1) out.marks.push({ km, h, e, i: out.p.length - 1 }); });
+    return out;
+  }
+
+  /* ---------- Berge und Wetter ---------- */
+  // Punkte, an denen die Höhe abgefragt wird
+  function samples(l) {
+    const len = l.km[l.km.length - 1], step = Math.min(4, Math.max(.8, len / 480)), out = []; let next = 0;
+    l.km.forEach((k, i) => { while (k >= next || i === l.km.length - 1 && !out.done) { const a = i ? l.km[i - 1] : 0, f = k > a ? Math.min(1, (Math.min(next, k) - a) / (k - a)) : 0, p = l.p[i], q = l.p[i - 1] || p; out.push({ km: Math.min(next, k), a: q[0] + (p[0] - q[0]) * f, o: q[1] + (p[1] - q[1]) * f, h: (i ? l.h[i - 1] : 0) + (l.h[i] - (i ? l.h[i - 1] : 0)) * f }); if (next >= k) out.done = i === l.km.length - 1; next += step; if (out.done) break; } });
+    return [...out];
+  }
+  // Aus Geländehöhe wird Straßenhöhe: Tunnel gerade verbinden, Rauschen glätten, Fähren erkennen
+  function road(s, m) {
+    const n = s.length, z = m.slice(), env = m.slice(), G = 70;      // 7 % = 70 m je km
+    for (let i = 1; i < n; i++) env[i] = Math.min(env[i], env[i - 1] + G * (s[i].km - s[i - 1].km));
+    for (let i = n - 2; i >= 0; i--) env[i] = Math.min(env[i], env[i + 1] + G * (s[i + 1].km - s[i].km));
+    for (let i = 0; i < n; i++) if (m[i] - env[i] > 3) {
+      let j = i, top = 0; while (j < n && m[j] - env[j] > 3) top = Math.max(top, m[j] - env[j++]);
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, j), len = s[b].km - s[a].km, straight = len < 1.25 * dist([s[a].a, s[a].o], [s[b].a, s[b].o]) + .5;
+      for (let k = a + 1; k < b; k++) z[k] = top > 40 && straight ? m[a] + (m[b] - m[a]) * (s[k].km - s[a].km) / len : env[k];
+      i = j;
+    }
+    for (let r = 0; r < 2; r++) { const c = z.slice(); for (let i = 1; i < n - 1; i++) z[i] = (c[i - 1] + 2 * c[i] + c[i + 1]) / 4; }
+    const out = s.map((x, i) => ({ km: x.km, z: z[i], sea: false }));
+    for (let i = 0; i < n; i++) if (m[i] <= 1) { let j = i; while (j + 1 < n && m[j + 1] <= 1) j++; const d = s[j].km - s[i].km; if (d >= 4 && d / (s[j].h - s[i].h || 1) < 45) for (let k = i; k <= j; k++) out[k].sea = true; i = j; }
+    return out;
+  }
+  const TEMP = [[-15, 1.38], [-10, 1.3], [-5, 1.24], [0, 1.17], [5, 1.12], [10, 1.07], [15, 1.02], [20, 1], [28, 1.02], [38, 1.08]];
+  const tempFactor = t => { if (t <= -15) return 1.38; for (let i = 1; i < TEMP.length; i++) if (t <= TEMP[i][0]) { const [a, x] = TEMP[i - 1], [b, y] = TEMP[i]; return x + (y - x) * (t - a) / (b - a); } return 1.08; };
+  const MASS = 2150, UP = .9, DOWN = .7;                              // kg, Wirkungsgrad bergauf, Rückgewinnung bergab
+  // Verbrauch je Punkt in "normalen" Kilometern; wx = { t0, at: [{km,T,U,V}] } oder null, dann gilt manual
+  function energize(raw, ms, use, wx, manual) {
+    const E = [0], n = raw.p.length, ele = raw.ele, st = { lo: 99, hi: -99, up: 0, head: 0, f: 0, base: 0 }; let w = 0, g = 0, z0 = ele?.[0].z;
+    for (let i = 1; i < n; i++) {
+      const km = raw.km[i], d = km - raw.km[i - 1], b = raw.e[i] - raw.e[i - 1], hr = raw.h[i] - raw.h[i - 1]; let f = manual, z = z0, sea = b <= 0 && d > 0;
+      if (ele) { while (g < ele.length - 2 && ele[g + 1].km < km) g++; const A = ele[g], B = ele[g + 1] || A; z = A.z + (B.z - A.z) * (B.km > A.km ? Math.max(0, Math.min(1, (km - A.km) / (B.km - A.km))) : 0); sea ||= A.sea && B.sea; }
+      if (wx) {
+        while (w < wx.at.length - 2 && wx.at[w + 1].km < km) w++; const A = wx.at[w], B = wx.at[w + 1] || A, x = B.km > A.km ? Math.max(0, Math.min(1, (km - A.km) / (B.km - A.km))) : 0;
+        const t = (ms + raw.h[i] * 1.2 * 36e5 - wx.t0) / 36e5, j = Math.max(0, Math.min(A.T.length - 1, Math.floor(t))), k = Math.min(A.T.length - 1, j + 1), y = Math.max(0, Math.min(1, t - j));
+        const v = q => { const a = A[q][j] + (A[q][k] - A[q][j]) * y, c = B[q][j] + (B[q][k] - B[q][j]) * y; return a + (c - a) * x; };
+        const T = v('T'), dy = raw.p[i][0] - raw.p[i - 1][0], dx = (raw.p[i][1] - raw.p[i - 1][1]) * Math.cos(raw.p[i][0] * RAD), l = Math.hypot(dx, dy) || 1, head = -(v('U') * dx + v('V') * dy) / l * .7, sp = Math.max(50, Math.min(130, hr ? d / hr : 90));
+        const air = Math.min(.62, .6 * (sp / 115) ** 2); f = tempFactor(T) * (1 + air * ((Math.max(0, sp + head) / sp) ** 2 - 1));
+        st.lo = Math.min(st.lo, T); st.hi = Math.max(st.hi, T); st.head += head * d;
+      }
+      let c = sea ? 0 : (b || d) * f; if (!sea) { st.f += f * d; st.base += d; }
+      if (ele && !sea) { const dz = z - z0, k = MASS * 9.81 / 3.6e6 / (use / 100); if (dz > 0) st.up += dz; c += dz > 0 ? dz * k / UP : dz * k * DOWN; } z0 = z;
+      E.push(E[i - 1] + c);
+    }
+    const len = raw.km[n - 1] || 1; st.f = st.base ? st.f / st.base : manual; st.head /= len; st.use = E[n - 1] * use / len;
+    return { ...raw, e: E, marks: raw.marks.map(m => ({ ...m, e: E[m.i] })), st, wx: !!wx };
+  }
+  // Grobe Kette von Superchargern abseits der direkten Strecke, z. B. nur mit festem Tarif
+  function chain(from, to, pool, car, o, stretch) {
+    const per = car.use * (o.temp || 1) / car.kwh, D = dist(from, to), N = pool.filter(s => dist(from, [s.a, s.o]) + dist([s.a, s.o], to) < D * 1.6 + 60), n = N.length;
+    const pt = N.map(s => [s.a, s.o]), cost = new Float64Array(n + 1).fill(1e9), prev = new Int32Array(n + 1).fill(-1), done = new Uint8Array(n + 1);
+    const first = (o.start - o.reserve) / per, mid = (o.max - o.reserve) / per, fin = (o.max - o.arrive) / per;
+    for (let i = 0; i < n; i++) { const d = dist(from, pt[i]) * stretch; if (d <= first) cost[i] = d + 45; }
+    for (;;) {
+      let u = -1; for (let i = 0; i <= n; i++) if (!done[i] && cost[i] < 1e9 && (u < 0 || cost[i] < cost[u])) u = i;
+      if (u < 0) return null; if (u === n) break; done[u] = 1;
+      for (let v = 0; v < n; v++) if (!done[v]) { const d = dist(pt[u], pt[v]) * stretch; if (d <= mid && cost[u] + d + 45 < cost[v]) { cost[v] = cost[u] + d + 45; prev[v] = u; } }
+      const d = dist(pt[u], to) * stretch; if (d <= fin && cost[u] + d < cost[n]) { cost[n] = cost[u] + d; prev[n] = u; }
+    }
+    const out = []; for (let v = prev[n]; v >= 0; v = prev[v]) out.unshift(N[v]); return out;
+  }
+
+  /* ---------- Reichweite ab einem Punkt über echte Straßen (ohne Fähren) ---------- */
+  const SECT = 96;
+  function reach(g, from, max) {
+    const n = g.adj.length, d = new Float64Array(n).fill(1e9), heap = [], cs = Math.cos(from[0] * RAD), bins = Array.from({ length: SECT }, () => []);
+    const push = (c, v) => { let i = heap.length; heap.push([c, v]); while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= c) break; heap[i] = heap[p]; i = p; } heap[i] = [c, v]; };
+    const pop = () => { const top = heap[0], l = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= l[0]) break; heap[i] = heap[c]; i = c; } heap[i] = l; } return top; };
+    const polar = q => { const x = (q[1] - from[1]) * cs, y = q[0] - from[0]; return [Math.hypot(x, y), ((Math.atan2(x, y) / 2 / Math.PI + 1) % 1) * SECT]; };
+    const put = (q, km) => { const [r, b] = polar(q); bins[Math.floor(b) % SECT].push([km, r]); };
+    for (const s of snap(g, from)) { const e = g.edges[s.e], L = e.p.length - 1, a = s.d * 1.35;
+      for (let i = 0; i <= L; i++) { const k = a + part(e, Math.min(i, s.v), Math.max(i, s.v)) * e.km; if (k <= max) put(e.p[i], k); }
+      for (const [nd, f] of [[e.a, part(e, 0, s.v)], [e.b, part(e, s.v, L)]]) { const c = a + f * e.km; if (c < d[nd]) { d[nd] = c; push(c, nd); } } }
+    while (heap.length) { const [c, v] = pop(); if (c > d[v] || c > max) continue;
+      for (const i of g.adj[v]) { const e = g.edges[i]; if (!e.c) continue; const w = e.a === v ? e.b : e.a, k = c + e.km; if (k < d[w]) { d[w] = k; push(k, w); } } }
+    for (const e of g.edges) { if (!e.c) continue; const A = d[e.a], B = d[e.b]; if (A > max && B > max) continue;
+      let t = 0; const cum = e.p.map((q, i) => i ? t += dist(e.p[i - 1], q) : 0); for (let i = 0; i < e.p.length; i++) { const f = t ? cum[i] / t : 0, k = Math.min(A + f * e.km, B + (1 - f) * e.km); if (k <= max) put(e.p[i], k); } }
+    for (const b of bins) { b.sort((x, y) => x[0] - y[0]); let m = 0; for (const x of b) x[1] = m = Math.max(m, x[1]); b.unshift([0, 0]); }
+    const radii = km => { const r = bins.map(b => { let lo = 0, hi = b.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b[m][0] <= km) lo = m; else hi = m - 1; } const x = b[lo], y = b[lo + 1]; return y ? x[1] + (y[1] - x[1]) * (km - x[0]) / (y[0] - x[0] || 1) : x[1]; });
+      const f = r.map((v, i) => Math.max(v, .22 * (r[(i + 1) % SECT] + r[(i + 2) % SECT] + r[(i + SECT - 1) % SECT] + r[(i + SECT - 2) % SECT]))); return f.map((v, i) => .6 * v + .2 * (f[(i + 1) % SECT] + f[(i + SECT - 1) % SECT])); };
+    return {
+      shape: km => radii(km).map((r, i) => { const w = (i + .5) / SECT * 2 * Math.PI; return [from[0] + r * Math.cos(w), from[1] + r * Math.sin(w) / cs]; }),
+      inside: (km, list) => { const r = radii(km); return list.filter(s => { const [x, b] = polar([s.a, s.o]); return x > .003 && x <= r[Math.floor(b) % SECT]; }).length; },
+    };
+  }
+  G.Ladekurs = { samples, road, energize, tempFactor, join, chain, reach, dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
 })(globalThis);
