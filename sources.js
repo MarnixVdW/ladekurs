@@ -42,6 +42,13 @@ async function loadLive() {
   }
   return { at: new Date().toISOString(), newest, sites };
 }
+// Belgien: im Server direkt bei Tesla, im Browser aus dem Zweig „live“ des eigenen GitHub-Repositorys (siehe github-belgien.yml)
+async function loadBE() {
+  if (globalThis.process?.versions?.node) return (await import('./belgien.mjs')).loadBelgium();
+  const h = location.hostname, m = h.match(/^([a-z0-9-]+)\.github\.io$/i); if (!m) throw Error('keine GitHub-Seite');
+  const repo = location.pathname.split('/')[1] || h, r = await fetch(`https://raw.githubusercontent.com/${m[1]}/${repo}/live/belgien.json`, { signal: AbortSignal.timeout(15000) });
+  if (r.status === 404) return { missing: true, sites: [] }; if (!r.ok) throw Error(r.status); return r.json();
+}
 const hour = s => +s.slice(0, 2) + +s.slice(3, 5) / 60;
 function bands(p) { const m = []; for (const t of p.tou || []) { const b = [+hour(t.start).toFixed(2), ...t.rates]; if (!m.length || m.at(-1).slice(1).join() !== b.slice(1).join()) m.push(b); } return m.length > 1 ? m : [[0, ...(m[0]?.slice(1) || p.rates)]]; }
 async function loadPrices() {
@@ -83,6 +90,7 @@ const point = s => { const p = (s || '').split(',').map(Number); if (p.length !=
 export const API = {
   status: () => ({ app: 'ladekurs' }),
   live: () => cached('live', 90e3, 15 * MIN, loadLive),
+  belgium: () => cached('belgium', 3 * MIN, HOUR, loadBE),
   chargers: () => cached('prices', 6 * HOUR, 72 * HOUR, loadPrices),
   rates: () => cached('rates', 12 * HOUR, 240 * HOUR, async () => ({ EUR: 1, ...(await get(SRC.rates)).rates })),
   route: q => { const a = point(q.get('from')), b = point(q.get('to')); return cached('r' + a + b, 24 * HOUR, 48 * HOUR, () => loadRoute(a, b)); },
@@ -91,4 +99,4 @@ export const API = {
   geocode: q => { const s = (q.get('q') || '').trim().slice(0, 140), full = q.has('full'); return s.length < 3 ? { list: [] } : cached('g' + full + s.toLowerCase(), 24 * HOUR, 48 * HOUR, () => geocode(s, full)); },
   health: async () => Object.fromEntries(await Promise.all(Object.entries(CHECKS).map(async ([k, f]) => [k, await f().then(() => 'ok', e => e.message)]))),
 };
-export const CHECKS = { Belegung: () => API.live(), Preise: () => API.chargers(), Route: () => API.route(new URLSearchParams('from=48.137,11.575&to=48.37,10.9')), Adressen: () => photon('Marienplatz 8 München'), Wechselkurse: () => API.rates(), 'Höhe und Wetter': () => API.elevation(new URLSearchParams('pts=48.14,11.58')) };
+export const CHECKS = { Belegung: () => API.live(), 'Belegung Belgien': async () => { const d = await API.belgium(); if (!d.sites.length) throw Error('Quelle nennt keine freien Säulen'); }, Preise: () => API.chargers(), Route: () => API.route(new URLSearchParams('from=48.137,11.575&to=48.37,10.9')), Adressen: () => photon('Marienplatz 8 München'), Wechselkurse: () => API.rates(), 'Höhe und Wetter': () => API.elevation(new URLSearchParams('pts=48.14,11.58')) };
