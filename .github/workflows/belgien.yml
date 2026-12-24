@@ -1,0 +1,33 @@
+# Holt alle 10 Minuten die belgischen Tesla-Daten und legt sie im Zweig "live" ab.
+# Auf GitHub speichern als: .github/workflows/belgien.yml
+name: Belgien
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: belgien
+  cancel-in-progress: true
+jobs:
+  holen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Freie Säulen holen
+        run: |
+          f=$(find . -name belgien.mjs -not -path './.git/*' | head -1)
+          [ -n "$f" ] || { echo "belgien.mjs fehlt im Repository"; exit 1; }
+          mkdir -p /tmp/live
+          node "$f" > /tmp/live/belgien.json
+      - name: Im Zweig live ablegen
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd /tmp/live
+          git init -q -b live
+          git add belgien.json
+          git -c user.name=ladekurs -c user.email=ladekurs@users.noreply.github.com commit -qm "Belgien"
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" live
