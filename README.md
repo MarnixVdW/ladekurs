@@ -1,13 +1,13 @@
 # Ladekurs
- 
+
 A trip planner for charging electric cars at Tesla Superchargers in Europe. Enter a start, a destination and your car, and Ladekurs works out where to stop, how much to charge and what the trip will cost.
- 
+
 It runs entirely in the browser, with no account, no ads and no build step. The interface is in **German**.
- 
+
 > This is an unofficial hobby project. It is not affiliated with or endorsed by Tesla. Prices, availability and range are estimates, so check the Tesla app before you rely on them.
- 
+
 ## Features
- 
+
 **Planning**
 - Plans charging stops from your battery size, consumption, starting charge and reserve
 - Shows the total cost and marks fixed and time-of-day tariffs differently on the map
@@ -15,53 +15,53 @@ It runs entirely in the browser, with no account, no ads and no build step. The 
 - Lets you set the charge level at each stop and at the destination, and shows how much more or less that costs than the automatic plan
 - Compares 25 departure times to find the cheapest one
 - Plans round trips, including charging at the destination
- 
+
 **Range**
 - Takes temperature, wind, hills and your motorway speed into account
 - Shows an animated range area on the map for any station, the start or the destination
 - Saves your own vehicles and can learn their real consumption, if you want it to
- 
+
 **On the road**
 - Drive view with the next stop in large type, free stalls (where available) and a navigation button
 - Plan B: suggests other stations when the next one is full, with the difference in cost and time
 - Sends the route to Google Maps by link or QR code
 - Can be installed on a phone's home screen and still does basic planning offline
- 
+
 ## Try it
- 
+
 **On GitHub Pages:** fork the repository, then open *Settings → Pages* and publish the branch and folder that contain `index.html`.
- 
+
 **On your computer:** open a terminal in the folder that contains `index.html` and run:
- 
+
 ```sh
 python3 -m http.server 8000
 ```
- 
+
 Then open <http://localhost:8000>. Opening `index.html` by double-clicking does not work, because browsers block the data files.
- 
+
 **On a phone:** open the HTTPS address and choose *Add to Home Screen*.
- 
+
 ## Where live availability works
- 
+
 | Country | Free stalls | Notes |
 | --- | --- | --- |
 | Germany | Yes | Usually recent, but the source has been hours behind at times |
 | Belgium | Experimental | Needs the setup below; not yet confirmed with real data |
 | Elsewhere | No | Each stop links to Google Maps instead |
- 
+
 If the data is more than 30 minutes old, the app says so and leaves it out of the plan.
- 
+
 <details>
 <summary>Setting up Belgium</summary>
- 
+
 A GitHub Action runs `belgien.mjs` about every 10 minutes and stores the result in a branch called `live`. It needs a workflow file at `.github/workflows/belgien.yml`. Start it once under *Actions → Belgien → Run workflow*. The step *Freie Säulen holen* shows whether the source reports free stalls.
- 
+
 This only works on a `github.io` address. GitHub may run scheduled jobs late, and it pauses them after 60 days without activity in the repository.
- 
+
 </details>
- 
+
 ## Data sources
- 
+
 | Data | Source |
 | --- | --- |
 | Availability in Germany | [OCPDB, MobiData BW](https://github.com/binary-butterfly/ocpdb) |
@@ -70,42 +70,43 @@ This only works on a `github.io` address. GitHub may run scheduled jobs late, an
 | Routes | [OSRM](https://project-osrm.org/) demo server |
 | Addresses | [Photon](https://photon.komoot.io/), with swisstopo and Nominatim as backup |
 | Map | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors |
-| Weather and elevation | [Open-Meteo](https://open-meteo.com/), Copernicus |
+| Weather | [Open-Meteo](https://open-meteo.com/) |
+| Elevation | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) ([credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)), with [OpenZenith](https://openzenith.org/) and Open-Meteo as backup |
 | Exchange rates | [Frankfurter](https://frankfurter.dev/) |
 | Built-in towns | [GeoNames](https://www.geonames.org/) |
 | Built-in road network and land outlines | [Natural Earth](https://www.naturalearthdata.com/) |
- 
-These are free services with fair-use limits, and Open-Meteo is free for non-commercial use only. For a busy or commercial site, use your own or paid services. The addresses are at the top of `sources.js`; the map tiles are set in `app.js`.
- 
+
+These are free services with fair-use limits, and Open-Meteo is free for non-commercial use only. For a busy or commercial site, use your own or paid services. The addresses are at the top of `sources.js` and `terrain.js`; the map tiles are set in `app.js`.
+
 ## Privacy
- 
+
 - There is no tracking, and the project has no server that collects data.
-- Settings, vehicles and the current trip are stored only in your browser.
+- Settings, vehicles and the current trip are stored only in your browser. Elevation profiles are kept for the last 20 route sections and deleted 14 days after their last use.
 - Your location is used only when you press the button. The app asks every time and does not save it.
-- To plan a trip, the app sends the necessary details to the services above: addresses you search for, and coordinates for routes, weather and elevation. The map service sees which area you view.
- 
+- To plan a trip, the app sends the necessary details to the services above: addresses you search for, and coordinates for routes and weather. For elevation it usually loads only map tiles about 50 km wide. The map service sees which area you view.
+
 ## Good to know
- 
+
 - Only Superchargers open to **all car brands** are included: about 1,650 in Europe. Tesla-only sites are missing.
 - The price list is an unofficial snapshot that is updated irregularly. You can correct a price yourself in the app.
 - Traffic, roadworks, tolls and idle fees are not included.
 - Charging times are based on a typical charging curve, not on your exact car.
- 
+
 ## Project files
- 
+
 | File | Purpose |
 | --- | --- |
 | `index.html` | Page and styles |
 | `app.js` | Interface, map and drive view |
 | `planner.js` | Route, consumption, charging and cost calculations |
+| `terrain.js` | Reads elevation from terrain tiles |
 | `sources.js` | Fetches data from the services above |
 | `belgien.mjs` | Fetches Belgian availability in the GitHub Action |
 | `sw.js` | Offline support |
 | `data/` | Built-in stations, towns and road network |
- 
+
 The app is plain JavaScript. It includes [Leaflet](https://leafletjs.com/) (BSD-2-Clause) for the map and [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) for QR codes.
- 
+
 ## Contributing
- 
+
 Bug reports and corrections are welcome as GitHub issues. Please include your browser and the version shown under the title, and leave out private addresses.
- 
