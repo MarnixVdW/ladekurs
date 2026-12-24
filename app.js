@@ -9,8 +9,8 @@ const CARS = [ // Name, kWh nutzbar, kWh/100 km Autobahn, Spitzenleistung kW –
   ['Model 3 Standard', 60, 16.5, 170], ['Model 3 Maximale Reichweite', 75, 17, 250], ['Model 3 Performance', 75, 18.5, 250],
   ['Model Y Standard', 60, 18.5, 170], ['Model Y Maximale Reichweite', 75, 19, 250], ['Model Y Performance', 75, 20, 250],
   ['Model S', 95, 19.5, 250], ['Model X', 95, 22.5, 250], ['Eigene Werte']];
-const FIELDS = ['car', 'kwh', 'use', 'soc', 'temp', 'tar', 'goal', 'reserve', 'arrive', 'max', 'kw', 'home', 'cur', 'off', 'only', 'round', 'stay', 'stayp'];
-const DEF = { car: '4', kwh: 75, use: 19, soc: 80, temp: 'auto', round: '', stay: 0, stayp: .3, tar: 'm', goal: 'mix', reserve: 10, arrive: 10, max: 80, kw: 250, home: .3, cur: 'EUR', off: '6', only: '' };
+const FIELDS = ['car', 'kwh', 'use', 'soc', 'temp', 'tar', 'goal', 'reserve', 'arrive', 'max', 'kw', 'home', 'cur', 'off', 'only', 'round', 'stay', 'stayp', 'speed'];
+const DEF = { car: '4', kwh: 75, use: 19, soc: 80, temp: 'auto', speed: '', round: '', stay: 0, stayp: .3, tar: 'm', goal: 'mix', reserve: 10, arrive: 10, max: 80, kw: 250, home: .3, cur: 'EUR', off: '6', only: '' };
 let fx = { EUR: 1, CHF: .9247, CZK: 24.435, DKK: 7.4757, GBP: .83609, HUF: 366.55, NOK: 10.609, PLN: 4.4338, RON: 5.349, SEK: 11.2555, TRY: 55.0132 }; // EZB, 22.12.2026
 let lag = 0, stand = '7.12.2026', sites = [], cities = [], graph, live = null, server = false, last = null, seq = 0;
 let place = { from: { n: 'München', a: 48.137, o: 11.575, c: 'DE' }, to: { n: 'Hamburg', a: 53.55, o: 9.993, c: 'DE' } };
@@ -19,10 +19,10 @@ let direct = null, offline = false;
 const call = async (name, q = '') => { if (direct) return direct[name](new URLSearchParams(q)); const r = await fetch('api/' + name + (q ? '?' + q : '')); if (!r.ok) throw Error(name); return r.json(); };
 
 // Änderungen je Richtung; skip und pins zeigen immer auf die gerade angezeigte
-const side = { out: { skip: new Set(), pins: new Set(), variant: 'auto' }, back: { skip: new Set(), pins: new Set(), variant: 'auto' } };
+const side = Object.fromEntries(['out', 'back'].map(d => [d, { skip: new Set(), pins: new Set(), charge: new Map(), variant: 'auto', touch: null, note: '' }]));   // charge: Station -> Laden bis %
 let dir = 'out', { skip, pins } = side.out, trips = {}, autoF = 1.1;
 const aim = d => { dir = d; ({ skip, pins } = side[d]); };
-const forget = () => { for (const x of Object.values(side)) { x.skip.clear(); x.pins.clear(); x.variant = 'auto'; } aim('out'); };
+const forget = () => { for (const x of Object.values(side)) { x.skip.clear(); x.pins.clear(); x.charge.clear(); x.variant = 'auto'; x.touch = null; x.note = ''; } aim('out'); };
 const round = () => $('round').value === '1';
 const tempF = () => $('temp').value === 'auto' ? autoF : +$('temp').value;
 
@@ -30,7 +30,9 @@ const tempF = () => $('temp').value === 'auto' ? autoF : +$('temp').value;
 $('car').innerHTML = CARS.map((c, i) => `<option value="${i}">${c[0]}</option>`).join('');
 const local = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
 const put = s => { for (const f of FIELDS) if (s[f] !== undefined) $(f).value = s[f]; if (s.place) place = s.place; $('from').value = place.from.n; $('to').value = place.to.n; };
-const state = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value])), place });
+// Ein Standort vom Gerät wird nie gespeichert, stattdessen der Start davor
+let before = null;
+const state = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value])), place: place.from.gps || place.to.gps ? before : place });
 const save = () => { try { localStorage.setItem('ladekurs', JSON.stringify(state())); } catch {} };
 put(DEF); try { const o = JSON.parse(localStorage.getItem('ladekurs')) || {}; if (o.kwh && o.round === undefined) o.temp = 'auto'; put(o); } catch {}
 $('dep').value = local(new Date()); $('rdep').value = local(new Date(Date.now() + 1728e5));
@@ -39,9 +41,9 @@ window.claude?.hot?.snapshot?.(() => ({ s: state(), dep: $('dep').value, rdep: $
 window.claude?.hot?.ready?.(d => { if (d?.s) { put(d.s); $('dep').value = d.dep; if (d.rdep) $('rdep').value = d.rdep; trip2(); range(); if (graph) calc(); } });
 const num = f => { const e = $(f), v = parseFloat(e.value); return Number.isFinite(v) ? Math.max(+e.min || 0, Math.min(+e.max || 1e9, v)) : +DEF[f]; };
 function range() {
-  const use = num('use') * tempF(), r = num('reserve'), s = num('soc');
+  const v = +$('speed').value, km = v => num('kwh') * (s - r) / (num('use') * tempF() * K.speedFactor(v)), use = num('use') * tempF() * K.speedFactor(v), r = num('reserve'), s = num('soc');
   $('rg').textContent = nf(Math.max(0, num('kwh') * (s - r) / use)) + ' km';
-  $('rgt').textContent = `mit ${nf(s)} % bis zur Reserve von ${nf(r)} %. Voll geladen bis leer: ${nf(num('kwh') / use * 100)} km.`;
+  $('rgt').textContent = `mit ${nf(s)} % bis zur Reserve von ${nf(r)} %. Voll geladen bis leer: ${nf(num('kwh') / use * 100)} km.${v ? ` Mit ${v - 20} km/h statt ${v} wären es ${nf(Math.max(0, km(v - 20)))} km.` : ''}`;
 }
 $('car').onchange = () => { const c = CARS[$('car').value]; if (c[1]) { $('kwh').value = c[1]; $('use').value = c[2]; $('kw').value = c[3]; } range(); };
 for (const f of ['kwh', 'use', 'kw']) $(f).addEventListener('input', () => { $('car').value = CARS.length - 1; });
@@ -56,12 +58,13 @@ const norm2 = s => s.toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace
 const find = q => { const a = norm(q), b = norm2(q), hit = [], more = []; for (const c of cities) { const s = c.k; if (s[0].startsWith(a) || s[1].startsWith(b)) hit.push(c); else if (more.length < 7 && (s[1].includes(' ' + b) || s[1].includes('(' + b))) more.push(c); if (hit.length > 6) break; } return [...hit, ...more].slice(0, 7); };
 const coord = q => { const m = q.match(/^\s*(-?\d{1,2}[.]\d+)\s*[,; ]\s*(-?\d{1,3}[.]\d+)\s*$/); return m && +m[1] > 30 && +m[1] < 73 && +m[2] > -28 && +m[2] < 50 ? { n: m[1] + ', ' + m[2], d: 'Koordinaten', c: '', a: +m[1], o: +m[2] } : null; };
 const ask = async (q, full) => (await call('geocode', 'q=' + encodeURIComponent(q) + (full ? '&full' : ''))).list;
-const resolver = {};
+const resolver = {}, settle = {};
 for (const id of ['from', 'to']) {
   const inp = $(id), ul = $(id + '-l'); let list = [], note = '', at = 0, tm, no = 0, dirty = false;
   const show = () => { ul.innerHTML = list.map((c, i) => `<li role="option" id="${id}-o${i}" aria-selected="${i === at}">${esc(c.n)} <small>${esc(c.d || c.c)}</small></li>`).join('') + (note ? `<li class="note" aria-disabled="true">${esc(note)}</li>` : ''); const open = list.length || note; ul.hidden = !open; inp.setAttribute('aria-expanded', !!open); if (list.length) inp.setAttribute('aria-activedescendant', id + '-o' + at); };
   const close = () => { no++; clearTimeout(tm); list = []; note = ''; show(); };
-  const set = c => { place[id] = { n: c.n.replace(/ \([^)]*\)$/, ''), a: c.a, o: c.o, c: c.c }; inp.value = place[id].n; dirty = false; close(); forget(); save(); };
+  const set = c => { place[id] = { gps: c.gps, n: c.n.replace(/ \([^)]*\)$/, ''), a: c.a, o: c.o, c: c.c }; if (!place.from.gps && !place.to.gps) before = null; else if (before && !c.gps) before = { ...before, [id]: place[id] }; inp.value = place[id].n; dirty = false; close(); forget(); save(); };
+  settle[id] = () => { dirty = false; close(); inp.value = place[id].n; };
   const pick = c => { if (c) { set(c); calc(true); } };
   const DEMO = 'Straße und Hausnummer gehen nur in der Version auf deinem Computer. Hier kannst du auch Koordinaten eingeben, etwa 48.1371, 11.5754.';
   // Freitext ohne Auswahl auflösen; true, wenn danach ein Ort feststeht
@@ -78,6 +81,19 @@ for (const id of ['from', 'to']) {
   ul.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); pick(list[[...ul.children].indexOf(li)]); } });
   inp.addEventListener('blur', () => { if (!note) close(); if (!dirty) inp.value = place[id].n; });
 }
+
+/* ---------- Aktueller Standort: nur auf Knopfdruck, jedes Mal mit Rückfrage ---------- */
+const askBox = $('ask'), say = t => { $('gps-m').textContent = t; $('gps-m').hidden = !t; };
+$('gps').onclick = () => { say(''); askBox.showModal(); };
+$('ask-no').onclick = () => askBox.close();
+$('ask-yes').onclick = () => {
+  askBox.close(); if (!navigator.geolocation || !isSecureContext) return say('Der Standort geht nur über eine sichere Adresse (https), zum Beispiel auf deiner GitHub-Seite.');
+  say('Standort wird ermittelt …');
+  navigator.geolocation.getCurrentPosition(p => {
+    const { latitude: a, longitude: o, accuracy: r } = p.coords; if (!(a > 30 && a < 73 && o > -28 && o < 50)) return say('Dein Standort liegt außerhalb der Karte von Ladekurs.');
+    if (!place.from.gps && !place.to.gps) before = { ...place }; forget(); place = { ...place, from: { n: `Mein Standort (${clock(new Date())})`, a: +a.toFixed(5), o: +o.toFixed(5), c: '', gps: true } }; settle.from(); save(); say(r > 500 ? `Nur auf etwa ${nf(r / 1000, 1)} km genau. Gib bei Bedarf deine Adresse ein.` : ''); calc(true);
+  }, e => say(e.code === 1 ? 'Dein Browser hat den Standort nicht freigegeben. Gib den Start ein oder erlaube den Zugriff in den Einstellungen.' : 'Der Standort konnte nicht ermittelt werden. Versuch es noch einmal oder gib den Start ein.'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
 
 /* ---------- Eigene Preise (aus der Tesla-App übernommen) ---------- */
 let own = {}; try { own = JSON.parse(localStorage.getItem('ladekurs-preise')) || {}; } catch {}
@@ -182,8 +198,10 @@ async function compute(d, T, me) {
   const at = (ms, x = {}) => { const m = new Date(ms); return { start: T.start, reserve: num('reserve'), arrive: T.arrive, max, tar: $('tar').value, base: m.getHours() + m.getMinutes() / 60, tz0: tz0(ms), fx, vot: { fast: 100, mix: 15, cheap: 2 }[goal], money: goal === 'fast' ? .05 : 1,
     wait: (s, h) => { const l = live?.[s.id]; if (!l || lag > .5) return 0; if (l.t && l.x >= l.t) return 9; return !l.f && (ms - Date.now()) / 36e5 + h < .75 ? .25 : 0; }, ...x }; };
   const all = sites.filter(s => !S.skip.has(s.id)), fixed = all.filter(s => !K.isVar(s)), onlyFix = $('only').value === 'fix', off = +$('off').value;
-  const solve = (r, wx, pool, km, x, ms) => { const rt = K.energize(r, ms, car.use, wx, manual); return { rt, p: K.plan(rt, [...K.along(rt, pool.filter(s => !S.pins.has(s.id)), km), ...rt.via.map((s, i) => S.pins.has(s.id) ? { s, off: 0, pin: true, ...rt.marks[i] } : null).filter(Boolean)].sort((a, b) => a.km - b.km), car, at(ms, x)) }; };
-  const widen = async (r, pool, x, only) => { const wx = await weather(r, T.ms); let v; for (const km of only ? [off] : [off, 15, 25]) { if (km < off) continue; v = { ...solve(r, wx, pool, km, x, T.ms), wide: km > off, again: ms => solve(r, wx, pool, km, x, ms).p }; if (v.p.ok) break; } return v; };
+  const speed = +$('speed').value, set = [...S.charge.keys()].map(site).filter(s => !S.pins.has(s.id));
+  // bare = ohne eingestellte Lademengen, zum Vergleich mit der Automatik
+  const solve = (r, wx, pool, km, x, ms, bare) => { const rt = K.energize(r, ms, car.use, wx, manual, speed ? { v: speed, land: lands(r) } : null), hand = bare ? [] : set; return { rt, p: K.plan(rt, [...K.along(rt, pool.filter(s => !S.pins.has(s.id) && !hand.includes(s)), km), ...K.along(rt, hand, 25).map(c => ({ ...c, pin: true })), ...rt.via.map((s, i) => S.pins.has(s.id) ? { s, off: 0, pin: true, ...rt.marks[i] } : null).filter(Boolean)].sort((a, b) => a.km - b.km), car, at(ms, { ...x, fix: bare ? null : S.charge })) }; };
+  const widen = async (r, pool, x, only) => { const wx = await weather(r, T.ms); let v; for (const km of only ? [off] : [off, 15, 25]) { if (km < off) continue; v = { ...solve(r, wx, pool, km, x, T.ms), wide: km > off, again: ms => solve(r, wx, pool, km, x, ms).p, auto: () => solve(r, wx, pool, km, x, T.ms, true).p }; if (v.p.ok) break; } return v; };
   const vars = v => v.p.stops.filter(q => K.isVar(q.s)).length;
   let list = [];
   if (!onlyFix) list = [{ key: 'auto', ...await widen(raw, all) }];
@@ -203,9 +221,18 @@ async function compute(d, T, me) {
       if (!list.length) list = [{ key: 'auto', ...few }];
     }
   }
-  if (stop()) return; const act = list.find(v => v.key === S.variant) || list[0];
-  return { ...T, d, list, key: act.key, dep: new Date(T.ms), car, o: at(T.ms), max, onlyFix, rt: act.rt, p: act.p, wide: act.wide, again: act.again };
+  if (stop()) return; const act = list.find(v => v.key === S.variant) || list[0], t = S.touch; S.touch = null;
+  // Reicht die eingestellte Menge nicht, das kleinste mögliche Ladeziel suchen
+  if (!act.p.ok && t) {
+    const want = S.charge.get(t); let lo = want, hi = 100; S.charge.set(t, hi);
+    if (act.again(T.ms).ok) { while (hi - lo > 1) { const m = (lo + hi) >> 1; S.charge.set(t, m); if (act.again(T.ms).ok) hi = m; else lo = m; } S.charge.set(t, hi); S.note = `${want} % in ${title(site(t))} reichen nicht für die Weiterfahrt. Eingestellt sind jetzt ${hi} %, das ist das Minimum.`; }
+    else { S.charge.delete(t); S.note = `Mit ${want} % in ${title(site(t))} geht die Route nicht auf. Dort gilt wieder die Automatik.`; }
+    return compute(d, T, me);
+  }
+  return { ...T, d, list, key: act.key, dep: new Date(T.ms), car, o: at(T.ms), max, onlyFix, rt: act.rt, p: act.p, wide: act.wide, again: act.again, base: S.charge.size && act.p.ok ? act.auto() : null };
 }
+// Land je Streckenabschnitt für das übliche Tempolimit: nächster Supercharger
+function lands(r) { if (r.land) return r.land; const out = []; let next = 0; r.km.forEach((k, i) => { if (k < next) return; next = k + 20; let b = 1e9, c = ''; for (const s of sites) { const d = (s.a - r.p[i][0]) ** 2 + ((s.o - r.p[i][1]) * .65) ** 2; if (d < b) { b = d; c = s.c; } } out.push({ km: k, c }); }); return r.land = out; }
 async function calc(fit) {
   if (!graph) return; const me = ++seq, res = $('res'), slow = setTimeout(() => res.classList.add('busy'), 250);
   const ms = +new Date($('dep').value || Date.now()), arr = num('arrive'), stay = num('stay'), t = {}; let A, B;
@@ -254,7 +281,7 @@ function draw(fit) {
   if (p.ok) p.stops.forEach((s, i) => L.marker([s.s.a, s.s.o], { zIndexOffset: 1000, title: title(s.s), icon: L.divIcon({ className: 'num', html: i + 1, iconSize: [30, 30] }) }).bindPopup(() => popup(s.s), { maxWidth: 300 }).addTo(trip));
   if (fit) map.fitBounds(L.latLngBounds(list.flatMap(v => v.rt.p)), { padding: [34, 34], paddingBottomRight: [34, 70] });
 }
-function choose(key) { const v = last.list.find(v => v.key === key); if (!v) return; side[dir].variant = key; if (round() && dir === 'out') return calc(true); Object.assign(last, { key, rt: v.rt, p: v.p, wide: v.wide, again: v.again }); show(true); }
+function choose(key) { const v = last.list.find(v => v.key === key); if (!v) return; side[dir].variant = key; if (side[dir].charge.size || round() && dir === 'out') return calc(true); Object.assign(last, { key, rt: v.rt, p: v.p, wide: v.wide, again: v.again }); show(true); }
 // Leiste: Varianten bei „nur fester Tarif“
 function variants() {
   const { list, onlyFix, key } = last, cu = $('cur').value; if (!onlyFix || !last.p.ok || list.length === 1 && key === 'auto') return '';
@@ -281,6 +308,20 @@ function others(id) {
   const c = K.along(rt, sites.filter(x => !used.has(x.id) && !skip.has(x.id)), 15).map(x => ({ ...x, d: x.km - q.pos })).filter(x => Math.abs(x.d) < 120).sort((a, b) => Math.abs(a.d) + a.off * 4 - Math.abs(b.d) - b.off * 4).slice(0, 6).sort((a, b) => a.d - b.d);
   return c.map(x => row(x.s, `data-swap="${esc(id)}|${esc(x.s.id)}"`, `${Math.abs(x.d) < 1 ? 'gleiche Stelle' : nf(Math.abs(x.d)) + ' km ' + (x.d < 0 ? 'früher' : 'später')}, ${nf(x.off, 1)} km neben der Route`, K.rateAt(x.s, o.tar, q.hr))).join('') || '<p class="m">In der Nähe liegt keine andere Station.</p>';
 }
+const money = e => nf(e * fx[$('cur').value], 2) + ' ' + sym[$('cur').value];
+const same = d => Math.abs(d) < .05, versus = d => same(d) ? '<b>gleich viel</b>' : `<b class="${d > 0 ? 'plus' : 'less'}">${money(Math.abs(d))} ${d > 0 ? 'mehr' : 'weniger'}</b>`;
+// Vergleich der eigenen Lademengen mit der Automatik
+function compare() {
+  const { base: b, p } = last, note = side[dir].note; if (!b?.ok) return note ? `<p class="warn">${esc(note)}</p>` : '';
+  const dt = Math.round((p.h - b.h) * 60);
+  return `${note ? `<p class="warn">${esc(note)}</p>` : ''}<div class="vs"><p>Mit deinen Lademengen zahlst du</p><p class="v">${versus(p.eur - b.eur)}</p><p>${same(p.eur - b.eur) ? 'wie' : 'als'} mit der Automatik: ${money(p.eur)} statt ${money(b.eur)}. Fahrt ${Math.abs(dt) < 1 ? 'gleich lang' : `${dur(Math.abs(dt) / 60)} ${dt > 0 ? 'länger' : 'kürzer'}`}, Akku am Ziel ${nf(p.soc)} % statt ${nf(b.soc)} %.</p><button type="button" data-reset="">Alles automatisch</button></div>`;
+}
+// Text unter dem Regler; d = Ladeziel, das gerade gezeigt wird
+function dose(q, d) {
+  const hand = side[dir].charge.has(q.s.id), ref = hand ? last.base?.stops?.find(x => x.s === q.s) : q, c = K.charge(q.s, last.car, q.arr, d, q.rate), eur = c.orig / (fx[q.s.cur] || 1);
+  if (!hand && d === q.dep) return 'Automatisch berechnet. Zieh den Regler, um mehr oder weniger zu laden.';
+  return `${money(eur)}, ${nf(c.h * 60)} min. ${ref ? `Hier ${versus(eur - ref.eur)} ${same(eur - ref.eur) ? 'wie' : 'als'} automatisch (${nf(ref.dep)} %).` : 'Die Automatik würde hier nicht laden.'}`;
+}
 function render() {
   if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => nf(e * fx[cu], 2) + ' ' + sym[cu], when = h => new Date(+dep + h * 36e5);
   if (!p.ok) { res.innerHTML = `${tabs()}<h2>Mit diesen Werten nicht erreichbar</h2><p>Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.</p><p class="warn">${pins.size || skip.size ? 'Nimm unten eine deiner Änderungen zurück, starte' : 'Starte'} mit mehr Akku, senke die Reserve oder lass das Auto höher als ${o.max} % laden.</p>${changes()}`; return; }
@@ -288,8 +329,9 @@ function render() {
   const day = d => d.toDateString() === dep.toDateString() ? '' : d.toLocaleDateString('de-DE', { weekday: 'short' }) + ' ';
   const drive = (km, h) => `<li class="d">${nf(km)} km, ${dur(h)} Fahrt</li>`;
   const li = p.stops.map((s, i) => { const v = K.isVar(s.s), t = s.s[o.tar], lo = t.reduce((a, b) => b[1] < a[1] ? b : a), foreign = s.s.cur !== cu;
-    return drive(s.legKm, s.legH) + `<li><span class="n">${i + 1}</span><div class="st"><div><h3>${esc(title(s.s))}</h3><span class="m">an ${day(when(s.at))}${clock(when(s.at))}, ${s.min < 1 ? 'Akku ist voll genug, kein Laden nötig' : nf(s.min) + ' min laden'}${s.pin ? ', von dir hinzugefügt' : ''}</span></div><b>${m(s.eur)}</b>
+    return drive(s.legKm, s.legH) + `<li><span class="n">${i + 1}</span><div class="st"><div><h3>${esc(title(s.s))}</h3><span class="m">an ${day(when(s.at))}${clock(when(s.at))}, ${s.min < 1 ? 'Akku ist voll genug, kein Laden nötig' : nf(s.min) + ' min laden'}${pins.has(s.s.id) ? ', von dir hinzugefügt' : ''}</span></div><b>${m(s.eur)}</b>
     <div class="soc"><i style="left:0;width:${s.arr}%"></i><i style="left:${s.arr}%;width:${s.dep - s.arr}%"></i><span><span>${nf(s.arr)} % → ${nf(s.dep)} %</span><span>${nf(s.kwh, 1)} kWh</span></span></div>
+    <div class="dose"><label for="dose${i}">Laden bis <output>${nf(s.dep)} %</output></label><input type="range" id="dose${i}" data-dose="${esc(s.s.id)}" min="${Math.min(99, Math.ceil(s.arr) + 1)}" max="100" value="${Math.round(s.dep)}"><p class="m">${dose(s, s.dep)}</p>${side[dir].charge.has(s.s.id) ? `<button type="button" data-reset="${esc(s.s.id)}">Wieder automatisch</button>` : ''}</div>
     <p><span class="tag"><span class="i ${v ? 'v' : ''}"></span>${price(s.s, s.rate)} ${own[s.s.id] ? 'von dir eingetragen' : v ? 'bei Ankunft um ' + clock(when(s.at)) : 'fester Tarif'}</span>${foreign ? ` <span class="m">(${nf(s.orig, 2)} ${s.s.cur})</span>` : ''}${own[s.s.id] ? '' : `<br><span class="m">${o.tar === 'm' ? 'Andere Marke ohne Abo' : 'Tesla oder mit Abo'}: ${price(s.s, K.rateAt(s.s, o.tar === 'm' ? 'x' : 'm', s.hr))}</span>`}${v && nowRate(s.s)[1] !== s.rate[1] ? `<br><span class="m">Jetzt gerade: ${price(s.s, nowRate(s.s))}</span>` : ''}${v && s.rate[1] > lo[1] ? `<br><span class="m">ab ${hh(lo[0])} Uhr nur ${nf(lo[1], 2)}</span>` : ''}</p>
     ${server ? `<p>${liveText(s.s)}</p>` : ''}<p class="m">${s.s.s} Säulen, bis ${s.s.k} kW, rund ${nf(s.off, 1)} km neben der Route</p>
     <div class="pb"><button type="button" data-alt="${esc(s.s.id)}" aria-expanded="false">Andere Station</button><button type="button" data-skip="${esc(s.s.id)}">Löschen</button><button type="button" data-wave="${esc(s.s.id)}">Reichweite</button></div><div class="alts" hidden></div>
@@ -301,7 +343,7 @@ function render() {
   <p>an den Superchargern</p><p class="m">Mit dem Strom von zu Hause (${m(homeE)}) zusammen ${m(tot)}</p>`}
   <div class="facts"><div><b>${dur(p.h)}</b><span class="m">gesamt</span></div><div><b>${nf(p.km)} km</b><span class="m">Strecke</span></div><div><b>${p.stops.length ? dur(ch / 60) : 'keine'}</b><span class="m">Ladezeit</span></div></div>
   <p class="cond">${rt.wx ? `${nf(st.lo)} bis ${nf(st.hi)} °C, ${Math.abs(st.head) < 2 ? 'kaum Wind' : `im Schnitt ${nf(Math.abs(st.head))} km/h ${st.head > 0 ? 'Gegenwind' : 'Rückenwind'}`}` : $('temp').value === 'auto' ? 'Keine Wettervorhersage verfügbar, gerechnet wie bei kühlem Wetter' : 'Wetter nach deiner Auswahl'}${rt.ele ? `, ${nf(st.up)} m bergauf` : ''}. <b>${nf(st.use, 1)} kWh pro 100 km</b> statt ${nf(car.use, 1)}.</p>
-  ${variants()}${wide && last.key === 'auto' ? '<p class="warn">Nah an der Route reicht es nicht. Der Plan enthält einen größeren Umweg.</p>' : ''}
+  ${rt.st.cap ? `<p class="m">Wo ein niedrigeres Tempolimit üblich ist, rechnet der Plan mit höchstens ${nf(rt.st.cap)} km/h.</p>` : ''}${compare()}${variants()}${wide && last.key === 'auto' ? '<p class="warn">Nah an der Route reicht es nicht. Der Plan enthält einen größeren Umweg.</p>' : ''}
   <svg id="chart" role="img" aria-label="Akkustand über die Strecke"></svg>
   <div class="bst"><h2>Beste Abfahrtszeit</h2><div id="best"><button type="button" data-best>Günstigste Abfahrt suchen</button></div></div>
   <div id="phone"></div>${changes()}
@@ -352,22 +394,27 @@ function act(b) {
   else if ('leg' in d) { stage = +d.leg; phone(); }
   else if ('copy' in d) copyTrip();
   else if ('send' in d) navigator.share({ title: 'Reiseplan', text: trip4 }).catch(e => { if (e.name !== 'AbortError') copyTrip(); });
+  else if ('reset' in d) { const S = side[dir]; S.note = ''; if (d.reset) S.charge.delete(d.reset); else S.charge.clear(); calc(); }
   else if ('var' in d) choose(d.var);
   else if ('dir' in d) { aim(d.dir); show(true); }
   else if ('best' in d) findBest();
   else if ('hr' in d) { best.pick = best.rows[+d.hr]; drawBest(); }
   else if ('take' in d) { $(last.d === 'back' ? 'rdep' : 'dep').value = local(new Date(best.pick.ms)); best = null; calc(); }
   else if ('alt' in d) { const x = b.closest('.st').querySelector('.alts'); x.hidden = !x.hidden; b.setAttribute('aria-expanded', !x.hidden); if (!x.hidden) x.innerHTML = others(d.alt); }
-  else if ('swap' in d) { const [a, z] = d.swap.split('|'); pins.delete(a); skip.add(a); skip.delete(z); pins.add(z); calc(); }
+  else if ('swap' in d) { const [a, z] = d.swap.split('|'); pins.delete(a); side[dir].charge.delete(a); skip.add(a); skip.delete(z); pins.add(z); calc(); }
   else if ('pin' in d) { skip.delete(d.pin); pins.add(d.pin); map.closePopup(); calc(true); }
-  else if ('unpin' in d) { pins.delete(d.unpin); calc(); }
-  else if ('skip' in d) { pins.delete(d.skip); skip.add(d.skip); map.closePopup(); calc(); }
+  else if ('unpin' in d) { pins.delete(d.unpin); side[dir].charge.delete(d.unpin); calc(); }
+  else if ('skip' in d) { pins.delete(d.skip); side[dir].charge.delete(d.skip); skip.add(d.skip); map.closePopup(); calc(); }
   else if ('unskip' in d) { skip.delete(d.unskip); calc(); }
   else if ('wave' in d) { map.closePopup(); wave(site(d.wave)); near(); }
   else if ('show' in d) { const s = site(d.show); map.setView([s.a, s.o], Math.max(10, map.getZoom())); L.popup({ maxWidth: 300 }).setLatLng([s.a, s.o]).setContent(popup(s)).openOn(map); near(); }
 }
 $('res').onclick = e => { const b = e.target.closest('button'); if (b && !b.closest('.own')) act(b); };
-$('res').addEventListener('input', e => { if (e.target.id === 'add') addList(); });
+$('res').addEventListener('input', e => {
+  if (e.target.id === 'add') return addList(); const id = e.target.dataset.dose; if (!id) return;
+  const q = last.p.stops.find(q => q.s.id === id), d = +e.target.value, box = e.target.closest('.dose'); box.querySelector('output').textContent = d + ' %'; box.querySelector('p').innerHTML = dose(q, d);
+});
+$('res').addEventListener('change', async e => { const id = e.target.dataset.dose; if (!id) return; const S = side[dir]; S.charge.set(id, +e.target.value); S.touch = id; S.note = ''; await calc(); document.querySelector(`[data-dose="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); });
 $('map').addEventListener('click', e => { const b = e.target.closest?.('.pb button'); if (b) { e.stopPropagation(); act(b); } }, true);
 
 /* ---------- Reichweitenwelle ---------- */
@@ -375,7 +422,7 @@ map.createPane('wave').style.zIndex = 420; map.getPane('wave').style.pointerEven
 const wv = { s: null, r: null, cur: 0, to: 0, t0: 0, raf: 0, own: false }, svg = L.svg({ pane: 'wave', padding: .5 }), still = matchMedia('(prefers-reduced-motion:reduce)');
 const ring = (o) => L.polygon([], { renderer: svg, pane: 'wave', interactive: false, color: '#00a05a', ...o });
 const wEmpty = ring({ weight: 2, dashArray: '5 7', opacity: .8, fill: false }), wFill = ring({ weight: 3, fillOpacity: .2 }), wPulse = [0, 1].map(() => ring({ weight: 4, fill: false })), wAll = L.layerGroup([wEmpty, wFill, ...wPulse]);
-const perKm = () => num('use') * tempF() / num('kwh');          // Prozentpunkte je km
+const perKm = () => num('use') * tempF() * K.speedFactor(+$('speed').value) / num('kwh');          // Prozentpunkte je km
 const stopOf = () => last?.p.ok && last.p.stops.find(q => q.s === wv.s);
 function wave(s) {
   wv.s = s; wv.own = false; wv.r = K.reach(graph, [s.a, s.o], 100 / perKm()); wv.max = 100 / perKm(); wv.cur = 0; wv.t0 = performance.now();
@@ -425,7 +472,7 @@ async function pull(first) { try { const r = await call('live'); live = r.sites;
 (async () => {
   try {
     try { server = (await get('api/status')).app === 'ladekurs'; } catch {}
-    if (!server) try { const m = await import('./sources.js'); offline = true; await m.API.rates(); direct = m.API; server = true; offline = false; } catch {}
+    if (!server) try { const m = await import('./sources.js?v=5'); offline = true; await m.API.rates(); direct = m.API; server = true; offline = false; } catch {}
     const box = p => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
     const [c, t, r, land, lakes] = await Promise.all([prices(), get('data/cities.json'), get('data/roads.json'), server ? [] : get('data/land.json'), server ? [] : get('data/lakes.json')]);
     sites = c; cities = t.map(x => ({ n: x[0], c: x[1], a: x[2], o: x[3], k: [norm(x[0]), norm2(x[0])] }));
@@ -438,5 +485,5 @@ async function pull(first) { try { const r = await call('live'); live = r.sites;
     paint(); range(); await calc(true); labels();
   } catch (e) { console.error(e); $('state').textContent = 'Daten konnten nicht geladen werden. Lade die Seite neu.'; $('load')?.remove(); }
 })();
-if ('serviceWorker' in navigator && !/claude/.test(location.hostname)) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && !/claude/.test(location.hostname)) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }

@@ -118,7 +118,8 @@
         if (!i) opts.push({ d: l.soc, t: 0, m: 0 });
         else {
           const s = X.s, hr = localHour(s, o.base, l.t, o.tz0), r = rateAt(s, o.tar, hr), tb = T(s.k), fx = o.fx[s.cur] || 1, w0 = o.wait ? o.wait(s, l.t) : 0, w = X.pin ? Math.min(w0, .25) : w0;
-          if (w < 9) for (let d = Math.ceil((l.soc + 5) / 5) * 5; d <= o.max; d += 5) {
+          const fix = o.fix?.get(s.id), first = fix || Math.ceil((l.soc + 5) / 5) * 5;   // fix: Ladeziel, das von Hand eingestellt ist
+          if (w < 9 && first > l.soc + .5) for (let d = first; d <= (fix || o.max); d += 5) {
             const h = at(tb.a, d) - at(tb.a, l.soc), kwh = (d - l.soc) / 100 * car.kwh * LOSS;
             let m = 0; if (s.u === 'min') { for (let z = 0; z < 3; z++) m += (at(tb.b.map(q => q[z]), d) - at(tb.b.map(q => q[z]), l.soc)) * (r[1 + z] || r[1]); } else m = kwh * r[1];
             opts.push({ d, t: h + w + 5 / 60, w, ch: h, kwh, m: m / fx, orig: m, rate: r, hr });
@@ -143,6 +144,11 @@
     const stops = legs.slice(1).map((l, n) => ({ pin: !!P[l.i].pin, s: P[l.i].s, pos: P[l.i].km, off: P[l.i].off, arr: l.from.soc, dep: l.q.d, at: l.from.t, min: l.q.ch * 60, wait: l.q.w * 60, kwh: l.q.kwh, eur: l.q.m, orig: l.q.orig, rate: l.q.rate, hr: l.q.hr, legKm: legs[n].km, legH: legs[n].dh }));
     const tail = legs[legs.length - 1];
     return { ok: true, stops, soc: best.soc, h: best.t, eur: best.m, km: legs.reduce((a, l) => a + l.km, 0), drive: legs.reduce((a, l) => a + l.dh, 0), tail: { km: tail.km, h: tail.dh }, per };
+  }
+  // Kosten einer einzelnen Ladung, für die Vorschau am Regler
+  function charge(s, car, a, d, r) {
+    let h = 0, m = 0; for (let x = a; x < d; x += .5) { const n = Math.min(.5, d - x), p = power(x + n / 2, car, s.k), t = car.kwh * n / 100 / p; h += t; if (s.u === 'min') m += t * 60 * (r[p <= 60 ? 1 : p <= 100 ? 2 : 3] || r[1]); }
+    const kwh = Math.max(0, d - a) / 100 * car.kwh * LOSS; return { h, kwh, orig: s.u === 'min' ? m : kwh * r[1] };
   }
   /* ---------- Teilstrecken verbinden; marks = Kilometerstand an jedem Zwischenziel ---------- */
   function join(legs) {
@@ -178,25 +184,33 @@
   const tempFactor = t => { if (t <= -15) return 1.38; for (let i = 1; i < TEMP.length; i++) if (t <= TEMP[i][0]) { const [a, x] = TEMP[i - 1], [b, y] = TEMP[i]; return x + (y - x) * (t - a) / (b - a); } return 1.08; };
   const MASS = 2150, UP = .9, DOWN = .7;                              // kg, Wirkungsgrad bergauf, Rückgewinnung bergab
   // Verbrauch je Punkt in "normalen" Kilometern; wx = { t0, at: [{km,T,U,V}] } oder null, dann gilt manual
-  function energize(raw, ms, use, wx, manual) {
+  // Tempo: der eingetragene Verbrauch gilt bei 120 km/h; Luftwiderstand wächst quadratisch
+  const speedFactor = v => v ? .4 + .6 * (v / 120) ** 2 : 1, average = v => v <= 130 ? .93 * v : 121 + (v - 130) * .6;
+  // übliche Höchstgeschwindigkeit auf Autobahnen, ohne Schilder und Ausnahmen
+  const LIMIT = { FR: 130, LU: 130, BE: 120, NL: 100, AT: 130, CH: 120, LI: 120, IT: 130, ES: 120, PT: 120, DK: 130, SE: 120, NO: 110, FI: 120, PL: 140, CZ: 130, SK: 130, HU: 130, SI: 130, HR: 130, GB: 112, IE: 120, RO: 130, BG: 140, GR: 130, RS: 130, TR: 130, EE: 110, LV: 110, LT: 130 };
+  // drive = { v, land: [{ km, c }] } oder null (Tempo wie in der Route)
+  function energize(raw, ms, use, wx, manual, drive) {
+    const H = [0]; let lk = 0;
     const E = [0], n = raw.p.length, ele = raw.ele, st = { lo: 99, hi: -99, up: 0, head: 0, f: 0, base: 0 }; let w = 0, g = 0, z0 = ele?.[0].z;
     for (let i = 1; i < n; i++) {
-      const km = raw.km[i], d = km - raw.km[i - 1], b = raw.e[i] - raw.e[i - 1], hr = raw.h[i] - raw.h[i - 1]; let f = manual, z = z0, sea = b <= 0 && d > 0;
+      const km = raw.km[i], d = km - raw.km[i - 1], b = raw.e[i] - raw.e[i - 1]; let hr = raw.h[i] - raw.h[i - 1], vc = 0, f = manual, z = z0, sea = b <= 0 && d > 0;
       if (ele) { while (g < ele.length - 2 && ele[g + 1].km < km) g++; const A = ele[g], B = ele[g + 1] || A; z = A.z + (B.z - A.z) * (B.km > A.km ? Math.max(0, Math.min(1, (km - A.km) / (B.km - A.km))) : 0); sea ||= A.sea && B.sea; }
+      if (drive && !sea && hr && d / hr >= 88) { while (lk < drive.land.length - 1 && drive.land[lk + 1].km <= km) lk++; vc = Math.min(drive.v, LIMIT[drive.land[lk]?.c] || 999); hr = d / average(vc); st.fast = (st.fast || 0) + d; if (vc < drive.v) st.cap = Math.min(st.cap || 999, vc); }
+      H.push(H[i - 1] + hr);
       if (wx) {
         while (w < wx.at.length - 2 && wx.at[w + 1].km < km) w++; const A = wx.at[w], B = wx.at[w + 1] || A, x = B.km > A.km ? Math.max(0, Math.min(1, (km - A.km) / (B.km - A.km))) : 0;
-        const t = (ms + raw.h[i] * 1.2 * 36e5 - wx.t0) / 36e5, j = Math.max(0, Math.min(A.T.length - 1, Math.floor(t))), k = Math.min(A.T.length - 1, j + 1), y = Math.max(0, Math.min(1, t - j));
+        const t = (ms + H[i] * 1.2 * 36e5 - wx.t0) / 36e5, j = Math.max(0, Math.min(A.T.length - 1, Math.floor(t))), k = Math.min(A.T.length - 1, j + 1), y = Math.max(0, Math.min(1, t - j));
         const v = q => { const a = A[q][j] + (A[q][k] - A[q][j]) * y, c = B[q][j] + (B[q][k] - B[q][j]) * y; return a + (c - a) * x; };
-        const T = v('T'), dy = raw.p[i][0] - raw.p[i - 1][0], dx = (raw.p[i][1] - raw.p[i - 1][1]) * Math.cos(raw.p[i][0] * RAD), l = Math.hypot(dx, dy) || 1, head = -(v('U') * dx + v('V') * dy) / l * .7, sp = Math.max(50, Math.min(130, hr ? d / hr : 90));
-        const air = Math.min(.62, .6 * (sp / 115) ** 2); f = tempFactor(T) * (1 + air * ((Math.max(0, sp + head) / sp) ** 2 - 1));
+        const T = v('T'), dy = raw.p[i][0] - raw.p[i - 1][0], dx = (raw.p[i][1] - raw.p[i - 1][1]) * Math.cos(raw.p[i][0] * RAD), l = Math.hypot(dx, dy) || 1, head = -(v('U') * dx + v('V') * dy) / l * .7, sp = vc || Math.max(50, Math.min(130, hr ? d / hr : 90));
+        const air = vc ? .6 * (vc / 120) ** 2 / speedFactor(vc) : Math.min(.62, .6 * (sp / 115) ** 2); f = tempFactor(T) * (1 + air * ((Math.max(0, sp + head) / sp) ** 2 - 1));
         st.lo = Math.min(st.lo, T); st.hi = Math.max(st.hi, T); st.head += head * d;
       }
-      let c = sea ? 0 : (b || d) * f; if (!sea) { st.f += f * d; st.base += d; }
+      let c = sea ? 0 : (b || d) * f * speedFactor(vc); if (!sea) { st.f += f * d; st.base += d; }
       if (ele && !sea) { const dz = z - z0, k = MASS * 9.81 / 3.6e6 / (use / 100); if (dz > 0) st.up += dz; c += dz > 0 ? dz * k / UP : dz * k * DOWN; } z0 = z;
       E.push(E[i - 1] + c);
     }
     const len = raw.km[n - 1] || 1; st.f = st.base ? st.f / st.base : manual; st.head /= len; st.use = E[n - 1] * use / len;
-    return { ...raw, e: E, marks: raw.marks.map(m => ({ ...m, e: E[m.i] })), st, wx: !!wx };
+    return { ...raw, e: E, h: H, marks: raw.marks.map(m => ({ ...m, e: E[m.i], h: H[m.i] })), st, wx: !!wx };
   }
   // Grobe Kette von Superchargern abseits der direkten Strecke, z. B. nur mit festem Tarif
   function chain(from, to, pool, car, o, stretch) {
@@ -236,5 +250,5 @@
       inside: (km, list) => { const r = radii(km); return list.filter(s => { const [x, b] = polar([s.a, s.o]); return x > .003 && x <= r[Math.floor(b) % SECT]; }).length; },
     };
   }
-  G.Ladekurs = { samples, road, energize, tempFactor, join, chain, reach, dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
+  G.Ladekurs = { charge, speedFactor, LIMIT, samples, road, energize, tempFactor, join, chain, reach, dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
 })(globalThis);

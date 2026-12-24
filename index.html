@@ -2,7 +2,7 @@
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ladekurs</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ladekurs"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
-<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten, markiert feste und variable Tarife, rechnet Wetter und Berge ein, plant Hin- und Rückfahrt, sucht die günstigste Abfahrtszeit, lässt Stationen tauschen und zeigt die Reichweite ab einem Supercharger als Welle auf der Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
+<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten, markiert feste und variable Tarife, rechnet Wetter und Berge ein, plant Hin- und Rückfahrt, sucht die günstigste Abfahrtszeit, rechnet mit Wunschtempo und eigenen Lademengen, lässt Stationen tauschen und zeigt die Reichweite ab einem Supercharger als Welle auf der Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
 <style>
@@ -38,10 +38,11 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen.</p></div>
+  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 5</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
+    <div class="gps"><button type="button" id="gps">Mein Standort als Start</button><p class="m" id="gps-m" role="status" hidden></p></div>
     <div class="ac"><label for="to">Ziel</label><input id="to" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="to-l"><ul id="to-l" role="listbox" hidden></ul></div>
   </div>
   <div class="dp"><label>Abfahrt<input id="dep" type="datetime-local"></label><button type="button" id="swap" aria-label="Start und Ziel tauschen">Tauschen</button></div>
@@ -54,6 +55,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
     <label>Akku am Start (%)<input id="soc" type="number" min="5" max="100" inputmode="numeric"></label>
     <label>Wetter<select id="temp"><option value="auto">Vorhersage<option value="1">mild (ab 15 °C)<option value="1.1">kühl (0–15 °C)<option value="1.25">Frost (unter 0 °C)</select></label>
   </div>
+  <label>Tempo auf der Autobahn<select id="speed"><option value="">wie üblich<option value="90">90 km/h<option value="100">100 km/h<option value="110">110 km/h<option value="120">120 km/h<option value="130">130 km/h<option value="140">140 km/h<option value="150">150 km/h<option value="160">160 km/h<option value="180">180 km/h</select></label>
   <div class="range" aria-live="polite"><b id="rg">–</b><span id="rgt"></span></div>
   <label>Dein Tarif<select id="tar"><option value="m">Tesla oder mit Supercharging-Abo<option value="x">Andere Marke ohne Abo</select></label>
   <label>Planen nach<select id="goal"><option value="mix">ausgewogen<option value="fast">kurze Zeit<option value="cheap">wenig Kosten</select></label>
@@ -69,11 +71,14 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
       <label>Abstand zur Route<select id="off"><option value="3">bis 3 km<option value="6">bis 6 km<option value="12">bis 12 km</select></label>
       <label>Säulen<select id="only"><option value="">alle Tarife<option value="fix">nur fester Tarif</select></label>
     </div>
-    <p class="m">Fahrzeugwerte sind Richtwerte für die Autobahn. Trag deine eigenen ein, dann stimmt die Planung besser.</p>
+    <p class="m">Fahrzeugwerte sind Richtwerte für die Autobahn. Trag deine eigenen ein, dann stimmt die Planung besser. Der Verbrauch gilt bei 20 °C und 120 km/h.</p>
   </div></details>
 </form>
+<dialog id="ask" aria-labelledby="ask-t"><h2 id="ask-t">Standort einmal verwenden?</h2><p>Ladekurs fragt ihn nur jetzt ab und speichert ihn nicht. Für die Berechnung geht er an die Dienste für Route, Höhe und Wetter.</p><div><button type="button" id="ask-yes">Einmal verwenden</button><button type="button" id="ask-no">Abbrechen</button></div></dialog>
 
 <style>
+#ask{border:0;border-radius:14px;padding:20px;max-width:min(400px,calc(100vw - 32px));background:var(--bg);color:var(--ink);box-shadow:0 12px 50px #0006}#ask::backdrop{background:#0008}#ask p{margin:10px 0 16px}#ask div{display:flex;flex-wrap:wrap;gap:8px}#ask-yes{background:var(--red);color:#fff}
+.gps button{font-size:14px}.gps p{margin-top:6px}
 .map{position:relative;background:var(--sea)}#map{position:absolute;inset:0;background:var(--sea);font:inherit;z-index:0}
 .key{position:absolute;z-index:500;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 24px)}
 .key label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 13px;background:var(--bg);border-radius:10px;box-shadow:0 2px 10px #0003;cursor:pointer}.key input{position:absolute;opacity:0;width:1px;height:1px}
@@ -116,9 +121,11 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .alt{display:grid!important;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;text-align:left;padding:8px 12px;font-weight:400}.alt small{display:block}.alts{display:grid;gap:6px;grid-column:1/-1}.alts[hidden]{display:none}.st .pb{grid-column:1/-1}
 .busy{opacity:.45}.rt{margin-bottom:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.two button{display:grid;text-align:left;padding:8px 12px;font-weight:400;font-size:14px}.two b{font-size:16px;font-weight:800}.two [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .cond{margin-top:8px;font-size:15px}.bst{margin-top:14px}.bst #best{margin-top:8px}.hrs{display:flex;gap:2px;height:96px;margin-top:10px}.hrs button{flex:1;min-height:0;padding:0;border-radius:4px;display:flex;align-items:flex-end;background:none}.hrs i{display:block;width:100%;background:light-dark(#aeb6bf,#566070);border-radius:3px 3px 0 0}.hrs .now i{background:var(--ink)}.hrs .min i{background:#00a05a}.hrs [aria-pressed=true]{background:var(--field);box-shadow:0 3px 0 var(--red)}.bst .go{margin-top:10px;font-size:16px}
+.dose{grid-column:1/-1;padding:4px 0 10px}.dose label{display:flex;justify-content:space-between}.dose output{font-weight:800;font-size:16px}.dose input{height:40px;padding:0;background:none;accent-color:#00a05a}.dose button{font-size:14px;margin-top:6px}
+.plus{color:light-dark(#c41711,#ff7a74)}.less{color:light-dark(#007a45,#3ccf8c)}.vs{background:var(--field);border-radius:12px;padding:12px 14px;margin-top:12px}.vs .v{font-size:28px;line-height:1.2}.vs button{background:var(--bg);margin-top:10px;font-size:14px}
 </style>
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js"></script><script src="planner.js"></script><script src="app.js"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=5"></script><script src="planner.js?v=5"></script><script src="app.js?v=5"></script>
 </body></html>
