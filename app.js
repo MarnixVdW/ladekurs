@@ -149,7 +149,7 @@ $('ask-yes').onclick = () => {
   say('Standort wird ermittelt …');
   navigator.geolocation.getCurrentPosition(p => {
     const { latitude: a, longitude: o, accuracy: r } = p.coords; if (!(a > 30 && a < 73 && o > -28 && o < 50)) return say('Dein Standort liegt außerhalb der Karte von Ladekurs.');
-    if (!place.from.gps && !place.to.gps) before = { ...place }; forget(); place = { ...place, from: { n: `Mein Standort (${clock(new Date())})`, a: +a.toFixed(5), o: +o.toFixed(5), c: '', gps: true } }; settle.from(); save(); say(r > 500 ? `Nur auf etwa ${nf(r / 1000, 1)} km genau. Gib bei Bedarf deine Adresse ein.` : ''); calc(true);
+    secret.add([+a.toFixed(5), +o.toFixed(5)].join()); if (!place.from.gps && !place.to.gps) before = { ...place }; forget(); place = { ...place, from: { n: `Mein Standort (${clock(new Date())})`, a: +a.toFixed(5), o: +o.toFixed(5), c: '', gps: true } }; settle.from(); save(); say(r > 500 ? `Nur auf etwa ${nf(r / 1000, 1)} km genau. Gib bei Bedarf deine Adresse ein.` : ''); calc(true);
   }, e => say(e.code === 1 ? 'Dein Browser hat den Standort nicht freigegeben. Gib den Start ein oder erlaube den Zugriff in den Einstellungen.' : 'Der Standort konnte nicht ermittelt werden. Versuch es noch einmal oder gib den Start ein.'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
 };
 
@@ -221,10 +221,21 @@ new MutationObserver(() => sites.length && paint()).observe(document.documentEle
 const tz0 = (ms = Date.now()) => { const m = new Date(ms), de = +new Intl.DateTimeFormat('en', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' }).format(m) - m.getHours(); return -((de + 36) % 24 - 12) || 0; };
 const legs = new Map();
 // Der Wetterdienst erlaubt 600 Punkte pro Minute. Höhen ändern sich nicht, also am Gerät merken; nach einem Ausfall eine Minute Pause
-let eleOld = {}, meteoOff = 0, meteoTry = 0; try { eleOld = JSON.parse(localStorage.getItem('ladekurs-hoehe')) || {}; } catch {}
-function keepEle(k, z) { eleOld[k] = z; const all = Object.keys(eleOld); for (const x of all.slice(0, Math.max(0, all.length - 60))) delete eleOld[x]; if (place.from.gps && k.startsWith([place.from.a, place.from.o].join()) || place.to.gps && k.endsWith([place.to.a, place.to.o].join())) return; try { const c = { ...eleOld }; for (const g of [place.from, place.to]) if (g.gps) for (const x in c) if (x.includes([g.a, g.o].join())) delete c[x]; localStorage.setItem('ladekurs-hoehe', JSON.stringify(c)); } catch {} }
-function meteoFail() { if (Date.now() < meteoOff) return; meteoOff = Date.now() + 6e4; if (meteoTry++ < 2) setTimeout(() => { if (Date.now() > meteoOff) reMeteo(); }, 62e3); }
-function reMeteo() { meteoOff = 0; raws.clear(); return calc(); }
+let meteoOff = { ele: 0, wx: 0 }, meteoTry = 0, meteoWhy = '';
+// Gemerkte Höhen: höchstens 20 Teilstrecken, jede fliegt 14 Tage nach der letzten Nutzung raus. Strecken ab einem Gerätestandort bleiben nur im Arbeitsspeicher.
+const ELE = 'ladekurs-hoehen', secret = new Set(); let eleOld = {};
+function tidyEle() { const old = Date.now() - 14 * 864e5, all = Object.entries(eleOld).filter(([, v]) => v?.t > old && Array.isArray(v.z)).sort((a, b) => b[1].t - a[1].t).slice(0, 20); eleOld = Object.fromEntries(all); }
+function saveEle() { tidyEle(); try { const c = Object.entries(eleOld).filter(([k]) => ![...secret].some(g => k.includes(g))); if (c.length) localStorage.setItem(ELE, JSON.stringify(Object.fromEntries(c))); else localStorage.removeItem(ELE); } catch {} }
+try { localStorage.removeItem('ladekurs-hoehe'); eleOld = JSON.parse(localStorage.getItem(ELE)) || {}; saveEle(); } catch {}
+function keepEle(k, z) { eleOld[k] = { z, t: Date.now() }; saveEle(); }
+function meteoFail(what, e) { meteoWhy = e?.limit || ''; if (Date.now() < meteoOff[what]) return; meteoOff[what] = Date.now() + 6e4; if (meteoTry++ < 2) setTimeout(() => { if (Date.now() > meteoOff[what]) reMeteo(); }, 62e3); }
+function reMeteo() { meteoOff = { ele: 0, wx: 0 }; raws.clear(); return calc(); }
+// Erst Geländekacheln (ohne Limit), nur zur Not der Wetterdienst
+let eleFrom = '';
+async function heights(q) {
+  try { const t = await Terrain.heights(q); eleFrom = t.name; return t.z; } catch {}
+  const z = []; for (let i = 0; i < q.length; i += 100) z.push(...await call('elevation', 'pts=' + q.slice(i, i + 100).map(x => x.a.toFixed(4) + ',' + x.o.toFixed(4)).join(';'))); eleFrom = 'Open-Meteo'; return z;
+}
 async function leg(a, b) {
   const k = [...a, ...b].join(); if (legs.has(k)) return legs.get(k);
   let r = null, rough = !server;
@@ -232,8 +243,8 @@ async function leg(a, b) {
   if (!r) { rough = true; r = K.route(graph, a, b); }
   if (!r) return null; if (legs.size > 80) legs.clear(); r = { ...r, rough };
   if (server && !rough) {
-    let z = eleOld[k];
-    if (!z && Date.now() > meteoOff) try { const q = K.samples(r); z = []; for (let i = 0; i < q.length; i += 100) z.push(...await call('elevation', 'pts=' + q.slice(i, i + 100).map(x => x.a.toFixed(4) + ',' + x.o.toFixed(4)).join(';'))); keepEle(k, z.map(Math.round)); } catch { z = null; meteoFail(); }
+    let z = eleOld[k]?.z; if (z && Date.now() - eleOld[k].t > 36e5) { eleOld[k].t = Date.now(); saveEle(); }
+    if (!z && Date.now() > meteoOff.ele) try { z = await heights(K.samples(r)); keepEle(k, z.map(Math.round)); } catch (e) { z = null; meteoFail('ele', e); }
     const q = z && K.samples(r); if (z && q.length === z.length) r.ele = K.road(q, z); else r.noEle = true;
   }
   if (rough === !server && !r.noEle) legs.set(k, r); return r;
@@ -250,10 +261,10 @@ const iso = ms => new Date(ms).toISOString().slice(0, 13) + ':00';
 async function weather(r, ms) {
   if (!server || $('temp').value !== 'auto') return null; const H = 36e5, need = [Math.max(ms - 12 * H, Date.now() - H), ms + (26 + r.h[r.h.length - 1] * 1.8) * H];
   if (r.wx && r.wx.t0 <= need[0] + H && r.wx.end >= Math.min(need[1], Date.now() + 14.5 * 24 * H) - H) return r.wx.end > ms + r.h[r.h.length - 1] * 1.3 * H ? r.wx : null;
-  const end = Math.min(need[1], Date.now() + 14.5 * 24 * H); if (end < ms + r.h[r.h.length - 1] * 1.3 * H) { r.why = 'far'; return null; } r.why = 'fail'; if (Date.now() < meteoOff) return null;
+  const end = Math.min(need[1], Date.now() + 14.5 * 24 * H); if (end < ms + r.h[r.h.length - 1] * 1.3 * H) { r.why = 'far'; return null; } r.why = 'fail'; if (Date.now() < meteoOff.wx) return null;
   const len = r.km[r.km.length - 1], n = Math.max(2, Math.min(24, Math.ceil(len / 45))), at = []; let i = 0;
   for (let k = 0; k < n; k++) { const t = len * k / (n - 1); while (i < r.km.length - 1 && r.km[i] < t) i++; at.push({ km: r.km[i], a: r.p[i][0], o: r.p[i][1] }); }
-  try { const w = await call('weather', `pts=${at.map(x => x.a.toFixed(2) + ',' + x.o.toFixed(2)).join(';')}&from=${iso(need[0])}&to=${iso(end)}`); if (w.some(x => x.T.some(v => v == null))) return null; r.wx = { t0: Math.floor(need[0] / H) * H, end, at: at.map((x, k) => ({ ...x, ...w[k] })) }; r.why = ''; meteoTry = 0; return r.wx; } catch { meteoFail(); return null; }
+  try { const w = await call('weather', `pts=${at.map(x => x.a.toFixed(2) + ',' + x.o.toFixed(2)).join(';')}&from=${iso(need[0])}&to=${iso(end)}`); if (w.some(x => x.T.some(v => v == null))) return null; r.wx = { t0: Math.floor(need[0] / H) * H, end, at: at.map((x, k) => ({ ...x, ...w[k] })) }; r.why = ''; meteoTry = 0; return r.wx; } catch (e) { meteoFail('wx', e); return null; }
 }
 const byRoute = (rt, list) => list.map(s => { let b = 1e9, k = 0; rt.p.forEach((q, i) => { const d = K.dist(q, [s.a, s.o]); if (d < b) { b = d; k = i; } }); return [k, s]; }).sort((a, b) => a[0] - b[0]).map(x => x[1]);
 const site = id => sites.find(s => s.id === id);
@@ -422,7 +433,7 @@ function missing(rt) {
   const w = !rt.wx && $('temp').value === 'auto', e = !rt.ele; if (!w && !e) return '';
   if (!server) return `<p class="warn">${offline ? 'Du bist offline. Wetter und Höhenmeter fehlen deshalb im Plan.' : 'Das ist die Demo. Wetter und Höhenmeter gibt es nur auf deiner GitHub-Seite.'}</p>`;
   if (w && !e && rt.why === 'far') return '<p class="m">So weit im Voraus gibt es noch keine Wettervorhersage.</p>';
-  return `<div class="warn"><p>${w && e ? 'Wetter und Höhenmeter fehlen' : w ? 'Das Wetter fehlt' : 'Die Höhenmeter fehlen'} gerade, weil ${rt.rough ? 'der Routendienst' : 'der Wetterdienst'} nicht antwortet. Bergige Strecken können mehr Strom brauchen.</p><button type="button" data-meteo>Noch einmal laden</button></div>`;
+  return `<div class="warn"><p>${w && e ? 'Wetter und Höhenmeter fehlen' : w ? 'Das Wetter fehlt' : 'Die Höhenmeter fehlen'} gerade, weil ${rt.rough ? 'der Routendienst nicht antwortet' : { minutely: 'das Limit des Wetterdienstes für diese Minute erreicht ist', hourly: 'das Limit des Wetterdienstes für diese Stunde erreicht ist', daily: 'das Tageslimit des Wetterdienstes erreicht ist', concurrent: 'der Wetterdienst zu viele Anfragen auf einmal bekommt', unknown: 'das Limit des Wetterdienstes erreicht ist' }[meteoWhy] || (w ? 'der Wetterdienst nicht antwortet' : 'keine der drei Höhenquellen antwortet')}. ${w ? 'Der Plan rechnet wie bei 5 bis 10 °C. Bei Frost wähle unter „Weitere Einstellungen“ beim Wetter „Frost“.' : ''} ${e ? 'Bergige Strecken können mehr Strom brauchen.' : ''}</p><button type="button" data-meteo>Noch einmal laden</button></div>`;
 }
 function render() {
   if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => nf(e * fx[cu], 2) + '\u00a0' + sym[cu], when = h => new Date(+dep + h * 36e5);
@@ -455,18 +466,18 @@ function render() {
     <div class="dose"><label for="goal-s">Akku am Ziel mindestens <output>${nf(goalNow())} %</output></label><input type="range" id="goal-s" data-goal min="5" max="100" value="${goalNow()}"><p class="m">${goalText(goalNow())}</p></div>
     <div class="pb"><button type="button" data-range="to">Reichweite</button>${side[dir].arrive == null ? '' : '<button type="button" data-goalauto>Wieder automatisch</button>'}</div></div></li></ol>
   <div class="src m"><p>${p.stops.length ? `${f} Stopp${f === 1 ? '' : 's'} mit festem, ${p.stops.length - f} mit variablem Tarif. ` : ''}Preise vom ${slashes(stand)}, gerechnet mit dem Tarif bei Ankunft und 5 % Ladeverlust. Maut${rt.ele ? '' : ', Höhenmeter'} und Blockiergebühren sind nicht enthalten.${rt.rough ? ' Strecke und Fahrzeit sind geschätzt.' : ''}</p>
-  <p>Preise: <a href="https://github.com/Niek/tesla-superchargers" target="_blank" rel="noopener">tesla-superchargers</a>. ${server ? 'Belegung: <a href="https://github.com/binary-butterfly/ocpdb" target="_blank" rel="noopener">OCPDB, MobiData BW</a>, <a href="https://transportdata.be/dataset/tesla-api" target="_blank" rel="noopener">Tesla Belgien</a>. Route: OSRM. Wetter und Höhe: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, Copernicus. ' : ''}Kein Angebot von Tesla.</p></div>`;
+  <p>Preise: <a href="https://github.com/Niek/tesla-superchargers" target="_blank" rel="noopener">tesla-superchargers</a>. ${server ? 'Belegung: <a href="https://github.com/binary-butterfly/ocpdb" target="_blank" rel="noopener">OCPDB, MobiData BW</a>, <a href="https://transportdata.be/dataset/tesla-api" target="_blank" rel="noopener">Tesla Belgien</a>. Route: OSRM. Wetter: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>. Höhe: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles (Mapzen, AWS)</a>, Ersatz: OpenZenith und Open-Meteo (Copernicus). ' + (eleFrom ? `Zuletzt geladen von ${eleFrom}. ` : '') : ''}Kein Angebot von Tesla.</p></div>`;
   chart(); phone(); if (best && best.L === last && best.L.p === p) drawBest(); else best = null;
 }
 /* ---------- Aufs Handy ---------- */
 // Google Maps nimmt im Handybrowser höchstens 3 Zwischenziele: längere Reisen werden in Etappen geteilt.
-// Ohne Startpunkt beginnt die Navigation dort, wo das Handy gerade ist.
+// Jede Etappe beginnt am eingegebenen Start oder am letzten Stopp davor. Nur bei „Mein Standort“ fehlt der Start im Link, dann nimmt Google Maps den aktuellen.
 let stage = 0, trip4 = null;
 const live4 = s => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent('Tesla Supercharger ' + s.n);
 function stages() {
   const pts = [...last.p.stops.map(s => ({ n: title(s.s), a: s.s.a, o: s.s.o })), last.to], out = [];
-  for (let i = 0; i < pts.length; i += 4) { const g = pts.slice(i, i + 4), z = g[g.length - 1], w = g.slice(0, -1);
-    out.push({ to: z.n, url: `https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=${z.a},${z.o}` + (w.length ? '&waypoints=' + encodeURIComponent(w.map(q => q.a + ',' + q.o).join('|')) : '') }); }
+  for (let i = 0; i < pts.length; i += 4) { const g = pts.slice(i, i + 4), z = g[g.length - 1], w = g.slice(0, -1), from = i ? pts[i - 1] : last.from;
+    out.push({ to: z.n, url: `https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate${from.gps ? '' : `&origin=${from.a},${from.o}`}&destination=${z.a},${z.o}` + (w.length ? '&waypoints=' + encodeURIComponent(w.map(q => q.a + ',' + q.o).join('|')) : '') }); }
   return out;
 }
 function tripText(st) {
@@ -480,7 +491,7 @@ function qrSvg(text) { const q = qrcode(0, 'L'); q.addData(text); q.make(); cons
 function phone() {
   const box = $('phone'); if (!box || !last?.p.ok) return; const st = stages(); stage = Math.min(stage, st.length - 1); trip4 = tripText(st);
   box.innerHTML = `<h2>${round() ? (last.d === 'out' ? 'Hinfahrt' : 'Rückfahrt') : 'Route'} aufs Handy</h2>${st.length > 1 ? `<div class="legs" role="group" aria-label="Etappe">${st.map((e, i) => `<button type="button" data-leg="${i}" aria-pressed="${i === stage}">Etappe ${i + 1}</button>`).join('')}</div>` : ''}
-  <div class="ph"><div class="qr">${qrSvg(st[stage].url)}</div><div><p class="wide">Scanne den Code mit der Handykamera. Google Maps öffnet die Route ${st.length > 1 ? 'bis ' + esc(st[stage].to) : 'mit allen Ladestopps'}.</p><a class="btn" href="${esc(st[stage].url)}" target="_blank" rel="noopener">In Google Maps öffnen</a></div></div>
+  <div class="ph"><div class="qr">${qrSvg(st[stage].url)}</div><div><p class="wide">Scanne den Code mit der Handykamera. Google Maps öffnet die Route ${st.length > 1 ? 'bis ' + esc(st[stage].to) : 'mit allen Ladestopps'}.</p><a class="btn" href="${esc(st[stage].url)}" target="_blank" rel="noopener">In Google Maps öffnen</a><p class="m" style="margin-top:8px">${stage || !last.from.gps ? `Start: ${esc(stage ? st[stage - 1].to : last.from.n)}. Bist du noch nicht dort, zeigt Google Maps erst eine Vorschau.` : 'Start: dein aktueller Standort.'}</p></div></div>
   <div class="act"><button type="button" data-send>Reiseplan senden</button><button type="button" data-copy>Kopieren</button></div>
   <p class="m" id="sent" role="status">Der Reiseplan enthält für jeden Stopp einen Link zu den freien Säulen. Unterwegs schaut am besten der Beifahrer nach, sonst du beim Laden.</p>`;
   if (!navigator.share) box.querySelector('[data-send]').remove();
@@ -488,7 +499,7 @@ function phone() {
 /* ---------- Fahransicht ---------- */
 // Arbeitet mit einer Kopie des Plans und überlebt so einen Neustart der App. Ein Standort vom Gerät wird dabei nicht gespeichert.
 let D = null, planB = null, wake = null; const dlg = $('drv');
-try { D = JSON.parse(localStorage.getItem('ladekurs-fahrt')); if (!D?.stops || Date.now() - D.at > 24 * 36e5) D = null; } catch {}
+try { D = JSON.parse(localStorage.getItem('ladekurs-fahrt')); if (!D?.stops || Date.now() - D.at > 24 * 36e5) { D = null; localStorage.removeItem('ladekurs-fahrt'); } } catch {}
 const keepDrive = () => { try { if (!D || D.to.gps) return localStorage.removeItem('ladekurs-fahrt'); D.at = Date.now(); localStorage.setItem('ladekurs-fahrt', JSON.stringify({ ...D, from: D.from.gps ? { n: D.from.n, gps: true } : D.from })); } catch {} };
 const pack = q => ({ id: q.s.id, arr: q.arr, dep: q.dep, min: q.min, km: q.legKm, h: q.legH, eur: q.eur, rate: q.rate });
 function startDrive() { const { p, from, to, dep, o, car } = last; D = { i: 0, here: false, leave: Math.max(Date.now(), +dep), start: o.start, from, to, car, key: $('car').value, stops: p.stops.map(pack), tail: { km: p.tail.km, h: p.tail.h }, end: p.soc, arrive: o.arrive, max: o.max }; planB = null; openDrive(); render(); }
@@ -677,7 +688,7 @@ async function pull(first) {
 (async () => {
   try {
     try { server = (await get('api/status')).app === 'ladekurs'; } catch {}
-    if (!server) try { const m = await import('./sources.js?v=8'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
+    if (!server) try { const m = await import('./sources.js?v=11'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
     const box = p => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
     const [c, t, r, land, lakes] = await Promise.all([prices(), get('data/cities.json'), get('data/roads.json'), server ? [] : get('data/land.json'), server ? [] : get('data/lakes.json')]);
     sites = c; cities = t.map(x => ({ n: x[0], c: x[1], a: x[2], o: x[3], k: [norm(x[0]), norm2(x[0])] }));

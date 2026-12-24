@@ -39,7 +39,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 8</p></div>
+  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 11</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
@@ -113,7 +113,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .dn{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:12px;border-block:1.5px solid var(--line);padding:14px 0}.dn b{display:block;font-size:clamp(22px,7vw,34px);font-weight:800;line-height:1.15}.dn span{font-size:15px;color:var(--mut)}
 #drv .go{display:grid;place-items:center;min-height:68px;border-radius:12px;font-size:21px;text-decoration:none}.db{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.db>*{min-height:56px;font-size:16px}.btn2{display:grid;place-items:center;text-align:center;border-radius:8px;background:var(--field);color:var(--ink);font-weight:600;text-decoration:none;padding:0 10px}
 #pb:empty{display:none}.pl{display:grid;gap:10px}.pl h3{margin:0;font-size:20px;font-weight:800}.pl button{display:grid;gap:2px;text-align:left;padding:12px 16px;font-weight:400;font-size:16px}.pl button b:first-child{font-size:18px;font-weight:800}
-.sf{display:grid;gap:10px}.sf form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}#drv .warn{margin:0}#w-p{display:grid;gap:8px;margin-top:8px}#w-p:empty{display:none}#w-p button{font-size:14px;justify-self:start}div.warn{display:grid;gap:8px;justify-items:start}.rw{margin-top:10px}.dv{display:grid;gap:8px;margin:12px 0 4px}
+.sf{display:grid;gap:10px}.sf form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}#drv .warn{margin:0}#w-p{display:grid;gap:8px;margin-top:8px}#w-p:empty{display:none}#w-p button{font-size:14px;justify-self:start}div.warn{display:grid;gap:8px;justify-items:start}div.warn button{background:light-dark(#f1f3f5,#fff)}.rw{margin-top:10px}.dv{display:grid;gap:8px;margin:12px 0 4px}
 </style>
 <section class="map" aria-label="Karte"><div id="map"></div>
   <div class="w" id="w" hidden><header><span>Reichweite ab <span id="w-t"></span></span><button type="button" id="w-x" aria-label="Reichweite schließen">✕</button></header><div id="w-n"></div><p id="w-d"></p><input type="range" id="w-soc" min="1" max="100" aria-label="Akkustand beim Losfahren in Prozent"><div id="w-b"></div><div id="w-p" aria-live="polite"></div></div>
@@ -146,5 +146,5 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=8"></script><script src="planner.js?v=8"></script><script src="app.js?v=8"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=11"></script><script src="planner.js?v=11"></script><script src="terrain.js?v=11"></script><script src="app.js?v=11"></script>
 </body></html>

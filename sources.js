@@ -10,7 +10,7 @@ const SRC = {
   meteo: env.METEO_URL || 'https://api.open-meteo.com',
   rates: env.RATES_URL || 'https://api.frankfurter.dev/v1/latest',
 };
-const get = async (u, ms = 25000) => { const r = await fetch(u, { headers: globalThis.process ? { 'User-Agent': 'Ladekurs/0.2 (privater Prototyp)' } : {}, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw Error(r.status + ' ' + new URL(u).host); return r.json(); };
+const get = async (u, ms = 25000) => { const r = await fetch(u, { headers: globalThis.process ? { 'User-Agent': 'Ladekurs/0.2 (privater Prototyp)' } : {}, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw Object.assign(Error(r.status + ' ' + new URL(u).host), { limit: r.status === 429 ? (await r.text().catch(() => '')).match(/minutely|hourly|daily|concurrent/i)?.[0].toLowerCase() || 'unknown' : '' }); return r.json(); };
 
 // Zwischenspeicher: schont die Quellen; bei Ausfall gilt der letzte Stand bis zu `keep`
 const store = new Map();
