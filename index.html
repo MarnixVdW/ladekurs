@@ -39,7 +39,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 7</p></div>
+  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 8</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
@@ -99,7 +99,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .pop b{font-size:17px}.bars{display:flex;align-items:flex-end;gap:1px;height:56px;margin-top:8px}.bars i{flex:1;background:var(--fix)}.bars.v i{background:var(--var)}.bars i.now{background:var(--red)}
 .ax{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
 .num{background:var(--red);color:#fff;border:3px solid #fff;border-radius:50%;font-weight:800;text-align:center;line-height:24px;font-size:15px;box-shadow:0 1px 5px #0006}
-.end{background:#fff;border:6px solid #0b0d10;border-radius:50%}
+.endp{display:grid;place-items:center}.end{display:block;width:20px;height:20px;box-sizing:border-box;background:#fff;border:6px solid #0b0d10;border-radius:50%}
 .cnt{font:800 13px/18px Figtree,system-ui;background:var(--bg);color:var(--ink);border:1.5px solid var(--ink);border-radius:5px;text-align:center;white-space:nowrap}.cnt.old{opacity:.6;font-weight:500;border-style:dashed}
 .pb{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.pb button{font-size:14px;padding:0 10px}
 .w{position:absolute;z-index:600;left:12px;top:12px;width:min(330px,calc(100% - 76px));background:var(--bg);border-radius:12px;box-shadow:0 3px 16px #0004;padding:10px 14px 12px}.w[hidden]{display:none}.w header{display:flex;gap:8px;align-items:center;justify-content:space-between;font-weight:600}.w #w-x{min-height:44px;min-width:44px;margin:-8px -12px -8px 0;background:none;font-size:20px}
@@ -113,10 +113,10 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .dn{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:12px;border-block:1.5px solid var(--line);padding:14px 0}.dn b{display:block;font-size:clamp(22px,7vw,34px);font-weight:800;line-height:1.15}.dn span{font-size:15px;color:var(--mut)}
 #drv .go{display:grid;place-items:center;min-height:68px;border-radius:12px;font-size:21px;text-decoration:none}.db{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.db>*{min-height:56px;font-size:16px}.btn2{display:grid;place-items:center;text-align:center;border-radius:8px;background:var(--field);color:var(--ink);font-weight:600;text-decoration:none;padding:0 10px}
 #pb:empty{display:none}.pl{display:grid;gap:10px}.pl h3{margin:0;font-size:20px;font-weight:800}.pl button{display:grid;gap:2px;text-align:left;padding:12px 16px;font-weight:400;font-size:16px}.pl button b:first-child{font-size:18px;font-weight:800}
-.sf{display:grid;gap:10px}.sf form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}#drv .warn{margin:0}.dv{display:grid;gap:8px;margin:12px 0 4px}
+.sf{display:grid;gap:10px}.sf form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}#drv .warn{margin:0}#w-p{display:grid;gap:8px;margin-top:8px}#w-p:empty{display:none}#w-p button{font-size:14px;justify-self:start}div.warn{display:grid;gap:8px;justify-items:start}.rw{margin-top:10px}.dv{display:grid;gap:8px;margin:12px 0 4px}
 </style>
 <section class="map" aria-label="Karte"><div id="map"></div>
-  <div class="w" id="w" hidden><header><span>Reichweite ab <span id="w-t"></span></span><button type="button" id="w-x" aria-label="Reichweite schließen">✕</button></header><div id="w-n"></div><p id="w-d"></p><input type="range" id="w-soc" min="1" max="100" aria-label="Akkustand beim Losfahren in Prozent"><div id="w-b"></div></div>
+  <div class="w" id="w" hidden><header><span>Reichweite ab <span id="w-t"></span></span><button type="button" id="w-x" aria-label="Reichweite schließen">✕</button></header><div id="w-n"></div><p id="w-d"></p><input type="range" id="w-soc" min="1" max="100" aria-label="Akkustand beim Losfahren in Prozent"><div id="w-b"></div><div id="w-p" aria-live="polite"></div></div>
   <div class="key"><label><input type="checkbox" id="k-fix" checked><span class="i"></span>Fester Tarif <span class="m" id="n-fix"></span></label><label><input type="checkbox" id="k-var" checked><span class="i v"></span>Variabler Tarif <span class="m" id="n-var"></span></label></div>
   <div class="grip" id="grip" role="separator" aria-orientation="horizontal" aria-label="Kartengröße, ziehen oder Pfeiltasten" tabindex="0"><i></i></div>
 </section>
@@ -146,5 +146,5 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=7"></script><script src="planner.js?v=7"></script><script src="app.js?v=7"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=8"></script><script src="planner.js?v=8"></script><script src="app.js?v=8"></script>
 </body></html>

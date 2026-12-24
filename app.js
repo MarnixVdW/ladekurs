@@ -22,10 +22,11 @@ let direct = null, offline = false;
 const call = async (name, q = '') => { if (direct) return direct[name](new URLSearchParams(q)); const r = await fetch('api/' + name + (q ? '?' + q : '')); if (!r.ok) throw Error(name); return r.json(); };
 
 // Änderungen je Richtung; skip und pins zeigen immer auf die gerade angezeigte
-const side = Object.fromEntries(['out', 'back'].map(d => [d, { skip: new Set(), pins: new Set(), charge: new Map(), variant: 'auto', touch: null, note: '' }]));   // charge: Station -> Laden bis %
+const side = Object.fromEntries(['out', 'back'].map(d => [d, { skip: new Set(), pins: new Set(), charge: new Map(), variant: 'auto', touch: null, note: '', arrive: null }]));   // arrive: gewünschter Akku am Ziel, null = automatisch
+// charge: Station -> Laden bis %
 let dir = 'out', { skip, pins } = side.out, trips = {}, autoF = 1.1;
 const aim = d => { dir = d; ({ skip, pins } = side[d]); };
-const forget = () => { for (const x of Object.values(side)) { x.skip.clear(); x.pins.clear(); x.charge.clear(); x.variant = 'auto'; x.touch = null; x.note = ''; } aim('out'); };
+const forget = () => { for (const x of Object.values(side)) { x.skip.clear(); x.pins.clear(); x.charge.clear(); x.variant = 'auto'; x.touch = null; x.note = ''; x.arrive = null; } aim('out'); };
 const round = () => $('round').value === '1';
 const tempF = () => $('temp').value === 'auto' ? autoF : +$('temp').value;
 
@@ -105,7 +106,7 @@ $('r-go').onclick = () => {
 $('r-out').onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('learn' in b.dataset) takeUse(); else { delete meas[$('car').value]; saveMeas(); learned(); } };
 for (const f of ['kwh', 'use', 'kw']) $(f).addEventListener('input', () => { $('car').value = OWN; $('car-e').hidden = true; });
 $('form').addEventListener('input', () => { range(); save(); });
-$('form').addEventListener('change', e => { save(); if (FIELDS.includes(e.target.id) || /dep$/.test(e.target.id)) { if (e.target.id === 'round') { trip2(); aim('out'); if (round() && new Date($('rdep').value) <= new Date($('dep').value)) $('rdep').value = local(new Date(+new Date($('dep').value) + 1728e5)); } calc(e.target.id === 'round'); } });
+$('form').addEventListener('change', e => { save(); if (e.target.id === 'arrive') side.out.arrive = side.back.arrive = null; if (FIELDS.includes(e.target.id) || /dep$/.test(e.target.id)) { if (e.target.id === 'round') { trip2(); aim('out'); if (round() && new Date($('rdep').value) <= new Date($('dep').value)) $('rdep').value = local(new Date(+new Date($('dep').value) + 1728e5)); } calc(e.target.id === 'round'); } });
 $('form').onsubmit = async e => { e.preventDefault(); if (!(await resolver.from()) || !(await resolver.to())) return; calc(true); if (innerWidth < 700) $('res').scrollIntoView({ behavior: 'smooth' }); };
 $('swap').onclick = () => { place = { from: place.to, to: place.from }; $('from').value = place.from.n; $('to').value = place.to.n; forget(); save(); calc(true); };
 
@@ -219,30 +220,40 @@ new MutationObserver(() => sites.length && paint()).observe(document.documentEle
 /* ---------- Berechnen ---------- */
 const tz0 = (ms = Date.now()) => { const m = new Date(ms), de = +new Intl.DateTimeFormat('en', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' }).format(m) - m.getHours(); return -((de + 36) % 24 - 12) || 0; };
 const legs = new Map();
+// Der Wetterdienst erlaubt 600 Punkte pro Minute. Höhen ändern sich nicht, also am Gerät merken; nach einem Ausfall eine Minute Pause
+let eleOld = {}, meteoOff = 0, meteoTry = 0; try { eleOld = JSON.parse(localStorage.getItem('ladekurs-hoehe')) || {}; } catch {}
+function keepEle(k, z) { eleOld[k] = z; const all = Object.keys(eleOld); for (const x of all.slice(0, Math.max(0, all.length - 60))) delete eleOld[x]; if (place.from.gps && k.startsWith([place.from.a, place.from.o].join()) || place.to.gps && k.endsWith([place.to.a, place.to.o].join())) return; try { const c = { ...eleOld }; for (const g of [place.from, place.to]) if (g.gps) for (const x in c) if (x.includes([g.a, g.o].join())) delete c[x]; localStorage.setItem('ladekurs-hoehe', JSON.stringify(c)); } catch {} }
+function meteoFail() { if (Date.now() < meteoOff) return; meteoOff = Date.now() + 6e4; if (meteoTry++ < 2) setTimeout(() => { if (Date.now() > meteoOff) reMeteo(); }, 62e3); }
+function reMeteo() { meteoOff = 0; raws.clear(); return calc(); }
 async function leg(a, b) {
   const k = [...a, ...b].join(); if (legs.has(k)) return legs.get(k);
   let r = null, rough = !server;
   if (server) try { r = await call('route', `from=${a}&to=${b}`); } catch {}
   if (!r) { rough = true; r = K.route(graph, a, b); }
   if (!r) return null; if (legs.size > 80) legs.clear(); r = { ...r, rough };
-  if (server && !rough) try { const q = K.samples(r), z = await Promise.all([...Array(Math.ceil(q.length / 100))].map((_, i) => call('elevation', 'pts=' + q.slice(i * 100, i * 100 + 100).map(x => x.a.toFixed(4) + ',' + x.o.toFixed(4)).join(';')))); r.ele = K.road(q, z.flat()); } catch {} if (rough === !server) legs.set(k, r); return r;
+  if (server && !rough) {
+    let z = eleOld[k];
+    if (!z && Date.now() > meteoOff) try { const q = K.samples(r); z = []; for (let i = 0; i < q.length; i += 100) z.push(...await call('elevation', 'pts=' + q.slice(i, i + 100).map(x => x.a.toFixed(4) + ',' + x.o.toFixed(4)).join(';'))); keepEle(k, z.map(Math.round)); } catch { z = null; meteoFail(); }
+    const q = z && K.samples(r); if (z && q.length === z.length) r.ele = K.road(q, z); else r.noEle = true;
+  }
+  if (rough === !server && !r.noEle) legs.set(k, r); return r;
 }
 // Route über Zwischenstationen; list = Supercharger in Fahrtrichtung
 const raws = new Map();
 async function through(list, A, B) {
   const pts = [[A.a, A.o], ...list.map(s => [s.a, s.o]), [B.a, B.o]], key = pts.join(';') + server, out = []; if (raws.has(key)) return raws.get(key);
   for (let i = 1; i < pts.length; i++) { const l = await leg(pts[i - 1], pts[i]); if (!l) return null; out.push(l); }
-  const r = { ...K.join(out), rough: out.some(l => l.rough), via: list }; if (raws.size > 40) raws.clear(); raws.set(key, r); return r;
+  const r = { ...K.join(out), rough: out.some(l => l.rough), via: list }; if (raws.size > 40) raws.clear(); if (!out.some(l => l.noEle)) raws.set(key, r); return r;
 }
 // Wettervorhersage entlang der Route, für alle Abfahrten eines Tages um ms
 const iso = ms => new Date(ms).toISOString().slice(0, 13) + ':00';
 async function weather(r, ms) {
   if (!server || $('temp').value !== 'auto') return null; const H = 36e5, need = [Math.max(ms - 12 * H, Date.now() - H), ms + (26 + r.h[r.h.length - 1] * 1.8) * H];
   if (r.wx && r.wx.t0 <= need[0] + H && r.wx.end >= Math.min(need[1], Date.now() + 14.5 * 24 * H) - H) return r.wx.end > ms + r.h[r.h.length - 1] * 1.3 * H ? r.wx : null;
-  const end = Math.min(need[1], Date.now() + 14.5 * 24 * H); if (end < ms + r.h[r.h.length - 1] * 1.3 * H) return null;
+  const end = Math.min(need[1], Date.now() + 14.5 * 24 * H); if (end < ms + r.h[r.h.length - 1] * 1.3 * H) { r.why = 'far'; return null; } r.why = 'fail'; if (Date.now() < meteoOff) return null;
   const len = r.km[r.km.length - 1], n = Math.max(2, Math.min(24, Math.ceil(len / 45))), at = []; let i = 0;
   for (let k = 0; k < n; k++) { const t = len * k / (n - 1); while (i < r.km.length - 1 && r.km[i] < t) i++; at.push({ km: r.km[i], a: r.p[i][0], o: r.p[i][1] }); }
-  try { const w = await call('weather', `pts=${at.map(x => x.a.toFixed(2) + ',' + x.o.toFixed(2)).join(';')}&from=${iso(need[0])}&to=${iso(end)}`); if (w.some(x => x.T.some(v => v == null))) return null; r.wx = { t0: Math.floor(need[0] / H) * H, end, at: at.map((x, k) => ({ ...x, ...w[k] })) }; return r.wx; } catch { return null; }
+  try { const w = await call('weather', `pts=${at.map(x => x.a.toFixed(2) + ',' + x.o.toFixed(2)).join(';')}&from=${iso(need[0])}&to=${iso(end)}`); if (w.some(x => x.T.some(v => v == null))) return null; r.wx = { t0: Math.floor(need[0] / H) * H, end, at: at.map((x, k) => ({ ...x, ...w[k] })) }; r.why = ''; meteoTry = 0; return r.wx; } catch { meteoFail(); return null; }
 }
 const byRoute = (rt, list) => list.map(s => { let b = 1e9, k = 0; rt.p.forEach((q, i) => { const d = K.dist(q, [s.a, s.o]); if (d < b) { b = d; k = i; } }); return [k, s]; }).sort((a, b) => a[0] - b[0]).map(x => x[1]);
 const site = id => sites.find(s => s.id === id);
@@ -254,16 +265,16 @@ function rules(ms, start, arrive, x = {}) {
 }
 // Eine Richtung planen. T = { from, to, ms, start, arrive }
 async function compute(d, T, me) {
-  const S = side[d], stop = () => me !== seq, plain = await through([], T.from, T.to); if (stop()) return;
+  const S = side[d], charge = T.bare ? new Map() : S.charge, stop = () => me !== seq, plain = await through([], T.from, T.to); if (stop()) return;
   const must = plain ? byRoute(plain, [...S.pins].map(site).filter(Boolean)) : [], raw = must.length ? await through(must, T.from, T.to) : plain; if (stop()) return;
   if (!raw) return { fail: must.length ? 'Eine hinzugefügte Station ist auf der Straße nicht erreichbar.' : 'Wähle einen anderen Start oder ein anderes Ziel.' };
   const car = { kwh: num('kwh'), use: num('use'), kw: num('kw') }, max = Math.round(num('max') / 5) * 5, manual = $('temp').value === 'auto' ? 1.1 : +$('temp').value;
-  const at = (ms, x) => rules(ms, T.start, T.arrive, x);
+  const at = (ms, x) => rules(ms, T.start, T.arrive, { ...(T.hi ? { max: 100 } : {}), ...x });
   const all = sites.filter(s => !S.skip.has(s.id)), fixed = all.filter(s => !K.isVar(s)), onlyFix = $('only').value === 'fix', off = +$('off').value;
-  const speed = +$('speed').value, set = [...S.charge.keys()].map(site).filter(s => !S.pins.has(s.id));
+  const speed = +$('speed').value, set = [...charge.keys()].map(site).filter(s => !S.pins.has(s.id));
   // bare = ohne eingestellte Lademengen, zum Vergleich mit der Automatik
-  const solve = (r, wx, pool, km, x, ms, bare) => { const rt = K.energize(r, ms, car.use, wx, manual, speed ? { v: speed, land: lands(r) } : null), hand = bare ? [] : set; return { rt, p: K.plan(rt, [...K.along(rt, pool.filter(s => !S.pins.has(s.id) && !hand.includes(s)), km), ...K.along(rt, hand, 25).map(c => ({ ...c, pin: true })), ...rt.via.map((s, i) => S.pins.has(s.id) ? { s, off: 0, pin: true, ...rt.marks[i] } : null).filter(Boolean)].sort((a, b) => a.km - b.km), car, at(ms, { ...x, fix: bare ? null : S.charge })) }; };
-  const widen = async (r, pool, x, only) => { const wx = await weather(r, T.ms); let v; for (const km of only ? [off] : [off, 15, 25]) { if (km < off) continue; v = { ...solve(r, wx, pool, km, x, T.ms), wide: km > off, again: ms => solve(r, wx, pool, km, x, ms).p, auto: () => solve(r, wx, pool, km, x, T.ms, true).p }; if (v.p.ok) break; } return v; };
+  const solve = (r, wx, pool, km, x, ms, bare) => { const rt = K.energize(r, ms, car.use, wx, manual, speed ? { v: speed, land: lands(r) } : null), hand = bare ? [] : set; return { rt, p: K.plan(rt, [...K.along(rt, pool.filter(s => !S.pins.has(s.id) && !hand.includes(s)), km), ...K.along(rt, hand, 25).map(c => ({ ...c, pin: true })), ...rt.via.map((s, i) => S.pins.has(s.id) ? { s, off: 0, pin: true, ...rt.marks[i] } : null).filter(Boolean)].sort((a, b) => a.km - b.km), car, at(ms, { ...(bare ? { arrive: T.auto, max } : {}), ...x, fix: bare ? null : charge })) }; };
+  const widen = async (r, pool, x, only) => { const wx = await weather(r, T.ms); let v; for (const km of only ? [off] : [off, 15, 25]) { if (km < off) continue; v = { ...solve(r, wx, pool, km, x, T.ms), wide: km > off, again: ms => solve(r, wx, pool, km, x, ms).p, auto: () => solve(r, wx, pool, km, x, T.ms, true).p, goal: v => solve(r, wx, pool, km, { ...x, arrive: v, max: 100 }, T.ms).p.ok }; if (v.p.ok) break; } return v; };
   const vars = v => v.p.stops.filter(q => K.isVar(q.s)).length;
   let list = [];
   if (!onlyFix) list = [{ key: 'auto', ...await widen(raw, all) }];
@@ -283,7 +294,16 @@ async function compute(d, T, me) {
       if (!list.length) list = [{ key: 'auto', ...few }];
     }
   }
-  if (stop()) return; const act = list.find(v => v.key === S.variant) || list[0], t = S.touch; S.touch = null;
+  if (stop()) return; const act = list.find(v => v.key === S.variant) || list[0], t = T.bare ? null : S.touch, mine = !T.bare && S.arrive != null && S.arrive === T.arrive;
+  // Mehr Akku am Ziel: erst mit der üblichen Ladegrenze, dann bis 100 %, sonst das höchste Mögliche
+  if (!act.p.ok && mine && !T.hi) return compute(d, { ...T, hi: true }, me);
+  if (!T.bare) S.touch = null;
+  if (!act.p.ok && mine && !t) {
+    const want = S.arrive; let lo = Math.min(T.auto, want), hi = want;
+    if (!act.goal(lo)) { S.arrive = null; S.note = `Mit ${want} % am Ziel geht die Route nicht auf. Dort gilt wieder die Automatik.`; return compute(d, { ...T, arrive: T.auto, hi: false }, me); }
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (act.goal(m)) lo = m; else hi = m; }
+    S.arrive = lo; S.note = `${want} % am Ziel sind nicht möglich, weil der letzte Supercharger davor zu weit weg ist${charge.size ? ' oder deine Lademengen nicht reichen' : ''}. Eingestellt sind jetzt ${lo} %, das ist das Maximum.`; return compute(d, { ...T, arrive: lo }, me);
+  }
   // Reicht die eingestellte Menge nicht, das kleinste mögliche Ladeziel suchen
   if (!act.p.ok && t) {
     const want = S.charge.get(t); let lo = want, hi = 100; S.charge.set(t, hi);
@@ -291,20 +311,27 @@ async function compute(d, T, me) {
     else { S.charge.delete(t); S.note = `Mit ${want} % in ${title(site(t))} geht die Route nicht auf. Dort gilt wieder die Automatik.`; }
     return compute(d, T, me);
   }
-  return { ...T, d, list, key: act.key, dep: new Date(T.ms), car, o: at(T.ms), max, onlyFix, rt: act.rt, p: act.p, wide: act.wide, again: act.again, base: S.charge.size && act.p.ok ? act.auto() : null };
+  return { ...T, d, list, key: act.key, dep: new Date(T.ms), car, o: at(T.ms), max, onlyFix, rt: act.rt, p: act.p, wide: act.wide, again: act.again, base: !T.bare && (charge.size || S.arrive != null) && act.p.ok ? act.auto() : null };
 }
 // Land je Streckenabschnitt für das übliche Tempolimit: nächster Supercharger
 function lands(r) { if (r.land) return r.land; const out = []; let next = 0; r.km.forEach((k, i) => { if (k < next) return; next = k + 20; let b = 1e9, c = ''; for (const s of sites) { const d = (s.a - r.p[i][0]) ** 2 + ((s.o - r.p[i][1]) * .65) ** 2; if (d < b) { b = d; c = s.c; } } out.push({ km: k, c }); }); return r.land = out; }
 async function calc(fit) {
   if (!graph) return; const me = ++seq, res = $('res'), slow = setTimeout(() => res.classList.add('busy'), 250);
-  const ms = +new Date($('dep').value || Date.now()), arr = num('arrive'), stay = num('stay'), t = {}; let A, B;
-  for (const a of round() && !stay ? [arr, 20, 30, 40, 50, 60, 70].filter(x => x >= arr) : [arr]) {
-    const x = await compute('out', { from: place.from, to: place.to, ms, start: num('soc'), arrive: a }, me); if (me !== seq) return clearTimeout(slow);
-    if (A && !x.p?.ok) break; A = x; if (!round() || !A.p?.ok) break;
-    const land = ms + A.p.h * 36e5, want = +new Date($('rdep').value || land), y = await compute('back', { from: place.to, to: place.from, ms: Math.max(want, land), start: Math.max(stay, A.p.soc), arrive: arr }, me); if (me !== seq) return clearTimeout(slow);
-    B = y; B.late = land > want + 6e4; B.min = land; if (!B.p || B.p.ok) break;
-  }
-  clearTimeout(slow); res.classList.remove('busy'); trips = { out: A, back: B }; if (dir === 'back' && !B) aim('out');
+  const ms = +new Date($('dep').value || Date.now()), arr = num('arrive'), stay = num('stay');
+  // bare: alles automatisch, zum Vergleich
+  const run = async bare => {
+    let A, B; const own = d => bare ? null : side[d].arrive, a0 = own('out') ?? arr;
+    for (const a of round() && !stay ? [...new Set([a0, 20, 30, 40, 50, 60, 70])].filter(x => x >= a0) : [a0]) {
+      const x = await compute('out', { from: place.from, to: place.to, ms, start: num('soc'), arrive: a, auto: own('out') == null ? a : arr, bare }, me); if (me !== seq) return;
+      if (A && !x.p?.ok) break; A = x; if (!round() || !A.p?.ok) break;
+      const land = ms + A.p.h * 36e5, want = +new Date($('rdep').value || land), y = await compute('back', { from: place.to, to: place.from, ms: Math.max(want, land), start: Math.max(stay, A.p.soc), arrive: own('back') ?? arr, auto: arr, bare }, me); if (me !== seq) return;
+      B = y; B.late = land > want + 6e4; B.min = land; if (!B.p || B.p.ok) break;
+    }
+    return { A, B };
+  };
+  const real = await run(false); if (!real) return clearTimeout(slow); const { A, B } = real; let auto = null;
+  if (round() && A?.p?.ok && B?.p?.ok && ['out', 'back'].some(d => side[d].charge.size || side[d].arrive != null)) { const z = await run(true); if (!z) return clearTimeout(slow); if (z.A?.p?.ok && z.B?.p?.ok) auto = z.A.p.eur + z.B.p.eur; }
+  clearTimeout(slow); res.classList.remove('busy'); trips = { out: A, back: B, auto }; if (dir === 'back' && !B) aim('out');
   if (A.rt?.wx) { autoF = A.rt.st.f; range(); }
   show(fit);
 }
@@ -315,11 +342,11 @@ function show(fit) {
 }
 // Hin- und Rückfahrt: Summe und Umschalter
 function tabs() {
-  const { out: A, back: B } = trips; if (!round() || !A?.p?.ok || !B?.p) return ''; const cu = $('cur').value, m = e => nf(e * fx[cu], 2) + ' ' + sym[cu];
+  const { out: A, back: B } = trips; if (!round() || !A?.p?.ok || !B?.p) return ''; const cu = $('cur').value, m = e => nf(e * fx[cu], 2) + '\u00a0' + sym[cu];
   const kwh = num('kwh'), stay = num('stay'), at = stay > A.p.soc ? (stay - A.p.soc) / 100 * kwh / .9 * num('stayp') / fx[cu] : 0, home = B.p.ok ? Math.max(0, A.start - B.p.soc) / 100 * kwh / .9 * num('home') / fx[cu] : 0, sum = A.p.eur + (B.p.ok ? B.p.eur : 0) + at + home;
   const btn = (d, t, x) => `<button type="button" data-dir="${d}" aria-pressed="${dir === d}"><b>${t}</b><span>${x.p.ok ? `${m(x.p.eur)}, ${dur(x.p.h)}` : 'nicht erreichbar'}</span></button>`;
   return `<div class="rt"><p class="m">${esc(place.from.n)} und ${esc(place.to.n)}, hin und zurück</p>${B.p.ok ? `<p class="big">${m(sum)}</p><p class="m">${m(A.p.eur + B.p.eur)} Supercharger${at ? `, ${m(at)} Laden am Ziel` : ''}${home ? `, ${m(home)} Strom von zu Hause` : ''}</p>` : ''}
-  ${B.p.ok && A.arrive > num('arrive') ? `<p class="m">Die Hinfahrt kommt mit ${nf(A.p.soc)} % an, damit du auf der Rückfahrt den ersten Supercharger erreichst.</p>` : ''}${B.late ? `<p class="warn">Deine Rückfahrt lag vor der Ankunft. Gerechnet ist sie ab ${clock(B.dep)}.</p>` : ''}
+  ${B.p.ok && side.out.arrive == null && A.arrive > num('arrive') ? `<p class="m">Die Hinfahrt kommt mit ${nf(A.p.soc)} % an, damit du auf der Rückfahrt den ersten Supercharger erreichst.</p>` : ''}${B.late ? `<p class="warn">Deine Rückfahrt lag vor der Ankunft. Gerechnet ist sie ab ${clock(B.dep)}.</p>` : ''}
   <div class="two">${btn('out', 'Hinfahrt', A)}${btn('back', 'Rückfahrt', B)}</div></div>`;
 }
 // Beste Abfahrtszeit: jede Stunde eines Tages durchrechnen
@@ -330,7 +357,7 @@ async function findBest() {
   const ok = rows.filter(r => r.ok), min = ok.reduce((a, b) => b.eur < a.eur - .005 ? b : a); best = { L, rows, min, pick: min, now: rows.find(r => r.ms === L.ms) }; drawBest();
 }
 function drawBest() {
-  const { rows, min, pick, now } = best, cu = $('cur').value, m = e => nf(e * fx[cu], 2) + ' ' + sym[cu], hi = Math.max(...rows.map(r => r.eur || 0)), t = ms => new Date(ms).toLocaleDateString('de-DE', { weekday: 'short' }) + ' ' + clock(new Date(ms)), diff = now.eur - pick.eur;
+  const { rows, min, pick, now } = best, cu = $('cur').value, m = e => nf(e * fx[cu], 2) + '\u00a0' + sym[cu], hi = Math.max(...rows.map(r => r.eur || 0)), t = ms => new Date(ms).toLocaleDateString('de-DE', { weekday: 'short' }) + ' ' + clock(new Date(ms)), diff = now.eur - pick.eur;
   $('best').innerHTML = `<p>${pick === min ? `<b>Am günstigsten: ${t(min.ms)}</b>` : `<b>Abfahrt ${t(pick.ms)}</b>`}<br>${m(pick.eur)} an den Superchargern, ${dur(pick.h)} unterwegs. ${pick === now ? 'Das ist deine jetzige Abfahrt.' : Math.abs(diff) < .5 ? 'Preislich fast gleich wie deine jetzige Abfahrt.' : `Das sind ${m(Math.abs(diff))} ${diff > 0 ? 'weniger' : 'mehr'} als um ${clock(new Date(now.ms))}.`}</p>
   <div class="hrs" role="group" aria-label="Kosten je Abfahrtsstunde">${rows.map((r, i) => `<button type="button" data-hr="${i}" ${r.ok ? '' : 'disabled'} class="${r === min ? 'min' : r === now ? 'now' : ''}" aria-pressed="${r === pick}" aria-label="${t(r.ms)}, ${r.ok ? m(r.eur) : 'nicht erreichbar'}"><i style="height:${r.ok ? Math.max(6, r.eur / (hi || 1) * 100) : 0}%"></i></button>`).join('')}</div>
   <div class="ax"><span>${t(rows[0].ms)}</span><span>${t(rows[12].ms)}</span><span>${t(rows[24].ms)}</span></div><p class="m">Grün ist die günstigste, schwarz deine jetzige Abfahrt. Tippe auf einen Balken zum Vergleichen. Stau ist nicht eingerechnet.</p>${pick === now ? '' : `<button type="button" class="go" data-take>Abfahrt ${t(pick.ms)} übernehmen</button>`}`;
@@ -339,11 +366,11 @@ function draw(fit) {
   const { rt, p, list } = last; trip.clearLayers();
   for (const v of list) if (v.rt !== rt) L.polyline(v.rt.p, { color: '#7b8490', weight: 5, opacity: .75 }).on('click', () => choose(v.key)).bindTooltip('Andere Variante', { sticky: true }).addTo(trip);
   L.polyline(rt.p, { color: '#fff', weight: 9, opacity: .9, interactive: false }).addTo(trip); L.polyline(rt.p, { color: '#e6261f', weight: 5.5, interactive: false }).addTo(trip);
-  for (const q of [rt.p[0], rt.p[rt.p.length - 1]]) L.marker(q, { interactive: false, icon: L.divIcon({ className: 'end', iconSize: [20, 20] }) }).addTo(trip);
+  for (const [q, w] of [[rt.p[0], 'from'], [rt.p[rt.p.length - 1], 'to']]) L.marker(q, { zIndexOffset: 900, title: last[w].n, icon: L.divIcon({ className: 'endp', html: '<i class="end"></i>', iconSize: [36, 36] }) }).bindPopup(() => `<div class="pop"><b>${esc(last[w].n)}</b><p>${w === 'from' ? 'Start' : 'Ziel'}${last.p.ok ? ` mit ${nf(w === 'from' ? last.o.start : last.p.soc)} % Akku` : ''}</p><div class="pb"><button type="button" data-range="${w}">Reichweite zeigen</button></div></div>`, { maxWidth: 260 }).addTo(trip);
   if (p.ok) p.stops.forEach((s, i) => L.marker([s.s.a, s.s.o], { zIndexOffset: 1000, title: title(s.s), icon: L.divIcon({ className: 'num', html: i + 1, iconSize: [30, 30] }) }).bindPopup(() => popup(s.s), { maxWidth: 300 }).addTo(trip));
   if (fit) map.fitBounds(L.latLngBounds(list.flatMap(v => v.rt.p)), { padding: [34, 34], paddingBottomRight: [34, 70] });
 }
-function choose(key) { const v = last.list.find(v => v.key === key); if (!v) return; side[dir].variant = key; if (side[dir].charge.size || round() && dir === 'out') return calc(true); Object.assign(last, { key, rt: v.rt, p: v.p, wide: v.wide, again: v.again }); show(true); }
+function choose(key) { const v = last.list.find(v => v.key === key); if (!v) return; side[dir].variant = key; if (side[dir].charge.size || side[dir].arrive != null || round() && dir === 'out') return calc(true); Object.assign(last, { key, rt: v.rt, p: v.p, wide: v.wide, again: v.again }); show(true); }
 // Leiste: Varianten bei „nur fester Tarif“
 function variants() {
   const { list, onlyFix, key } = last, cu = $('cur').value; if (!onlyFix || !last.p.ok || list.length === 1 && key === 'auto') return '';
@@ -370,22 +397,35 @@ function others(id) {
   const c = K.along(rt, sites.filter(x => !used.has(x.id) && !skip.has(x.id)), 15).map(x => ({ ...x, d: x.km - q.pos })).filter(x => Math.abs(x.d) < 120).sort((a, b) => Math.abs(a.d) + a.off * 4 - Math.abs(b.d) - b.off * 4).slice(0, 6).sort((a, b) => a.d - b.d);
   return c.map(x => row(x.s, `data-swap="${esc(id)}|${esc(x.s.id)}"`, `${Math.abs(x.d) < 1 ? 'gleiche Stelle' : nf(Math.abs(x.d)) + ' km ' + (x.d < 0 ? 'früher' : 'später')}, ${nf(x.off, 1)} km neben der Route`, K.rateAt(x.s, o.tar, q.hr))).join('') || '<p class="m">In der Nähe liegt keine andere Station.</p>';
 }
-const money = e => nf(e * fx[$('cur').value], 2) + ' ' + sym[$('cur').value];
+const money = e => nf(e * fx[$('cur').value], 2) + '\u00a0' + sym[$('cur').value];
 const same = d => Math.abs(d) < .05, versus = d => same(d) ? '<b>gleich viel</b>' : `<b class="${d > 0 ? 'plus' : 'less'}">${money(Math.abs(d))} ${d > 0 ? 'mehr' : 'weniger'}</b>`;
 // Vergleich der eigenen Lademengen mit der Automatik
 function compare() {
   const { base: b, p } = last, note = side[dir].note; if (!b?.ok) return note ? `<p class="warn">${esc(note)}</p>` : '';
   const dt = Math.round((p.h - b.h) * 60);
-  return `${note ? `<p class="warn">${esc(note)}</p>` : ''}<div class="vs"><p>Mit deinen Lademengen zahlst du</p><p class="v">${versus(p.eur - b.eur)}</p><p>${same(p.eur - b.eur) ? 'wie' : 'als'} mit der Automatik: ${money(p.eur)} statt ${money(b.eur)}. Fahrt ${Math.abs(dt) < 1 ? 'gleich lang' : `${dur(Math.abs(dt) / 60)} ${dt > 0 ? 'länger' : 'kürzer'}`}, Akku am Ziel ${nf(p.soc)} % statt ${nf(b.soc)} %.</p><button type="button" data-reset="">Alles automatisch</button></div>`;
+  return `${note ? `<p class="warn">${esc(note)}</p>` : ''}<div class="vs"><p>Mit deinen Einstellungen zahlst du</p><p class="v">${versus(p.eur - b.eur)}</p><p>${same(p.eur - b.eur) ? 'wie' : 'als'} mit der Automatik: ${money(p.eur)} statt ${money(b.eur)}. Fahrt ${Math.abs(dt) < 1 ? 'gleich lang' : `${dur(Math.abs(dt) / 60)} ${dt > 0 ? 'länger' : 'kürzer'}`}, Akku am Ziel ${nf(p.soc)} % statt ${nf(b.soc)} %.</p>${trips.auto == null ? '' : `<p>Hin- und Rückfahrt zusammen: ${versus(trips.out.p.eur + trips.back.p.eur - trips.auto)}.</p>`}<button type="button" data-reset="">Alles automatisch</button></div>`;
 }
+// Akku am Ziel: v = gewünschte Prozent, null = automatisch
+const goalNow = () => side[dir].arrive ?? Math.round(last.p.soc);
+function setGoal(v) { const S = side[dir]; S.arrive = v == null ? null : Math.max(5, v); S.note = ''; return calc(); }
+const beyond = v => Math.max(0, (v - num('reserve')) / perKm());
+function goalDelta() { const b = last.base; if (side[dir].arrive == null || !b?.ok) return ''; const m = Math.round((last.p.h - b.h) * 60), e = last.p.eur - b.eur; return `${versus(e)} ${same(e) ? 'wie' : 'als'} automatisch, ${Math.abs(m) < 1 ? 'gleich schnell' : `${dur(Math.abs(m) / 60)} ${m > 0 ? 'länger' : 'schneller'}`}.`; }
+function goalText(v) { return `Damit kommst du ab dem Ziel noch etwa ${nf(beyond(v))} km weit, bis zur Reserve. ${v !== goalNow() ? 'Loslassen, dann wird neu gerechnet.' : goalDelta() || 'Automatisch berechnet.'}`; }
 // Text unter dem Regler; d = Ladeziel, das gerade gezeigt wird
 function dose(q, d) {
   const hand = side[dir].charge.has(q.s.id), ref = hand ? last.base?.stops?.find(x => x.s === q.s) : q, c = K.charge(q.s, last.car, q.arr, d, q.rate), eur = c.orig / (fx[q.s.cur] || 1);
   if (!hand && d === q.dep) return 'Automatisch berechnet. Zieh den Regler, um mehr oder weniger zu laden.';
   return `${money(eur)}, ${nf(c.h * 60)} min. ${ref ? `Hier ${versus(eur - ref.eur)} ${same(eur - ref.eur) ? 'wie' : 'als'} automatisch (${nf(ref.dep)} %).` : 'Die Automatik würde hier nicht laden.'}`;
 }
+// Sagt, warum Wetter oder Höhe im Diagramm fehlen
+function missing(rt) {
+  const w = !rt.wx && $('temp').value === 'auto', e = !rt.ele; if (!w && !e) return '';
+  if (!server) return `<p class="warn">${offline ? 'Du bist offline. Wetter und Höhenmeter fehlen deshalb im Plan.' : 'Das ist die Demo. Wetter und Höhenmeter gibt es nur auf deiner GitHub-Seite.'}</p>`;
+  if (w && !e && rt.why === 'far') return '<p class="m">So weit im Voraus gibt es noch keine Wettervorhersage.</p>';
+  return `<div class="warn"><p>${w && e ? 'Wetter und Höhenmeter fehlen' : w ? 'Das Wetter fehlt' : 'Die Höhenmeter fehlen'} gerade, weil ${rt.rough ? 'der Routendienst' : 'der Wetterdienst'} nicht antwortet. Bergige Strecken können mehr Strom brauchen.</p><button type="button" data-meteo>Noch einmal laden</button></div>`;
+}
 function render() {
-  if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => nf(e * fx[cu], 2) + ' ' + sym[cu], when = h => new Date(+dep + h * 36e5);
+  if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => nf(e * fx[cu], 2) + '\u00a0' + sym[cu], when = h => new Date(+dep + h * 36e5);
   if (!p.ok) { res.innerHTML = `${tabs()}<h2>Mit diesen Werten nicht erreichbar</h2><p>Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.</p><p class="warn">${pins.size || skip.size ? 'Nimm unten eine deiner Änderungen zurück, starte' : 'Starte'} mit mehr Akku, senke die Reserve oder lass das Auto höher als ${o.max} % laden.</p>${changes()}`; return; }
   const ch = p.stops.reduce((a, s) => a + s.min + s.wait, 0), homeE = Math.max(0, o.start - p.soc) / 100 * car.kwh / .9 * num('home') / fx[cu], tot = p.eur + homeE;
   const day = d => d.toDateString() === dep.toDateString() ? '' : d.toLocaleDateString('de-DE', { weekday: 'short' }) + ' ';
@@ -405,12 +445,15 @@ function render() {
   <p>an den Superchargern</p><p class="m">Mit dem Strom von zu Hause (${m(homeE)}) zusammen ${m(tot)}</p>`}
   <div class="facts"><div><b>${dur(p.h)}</b><span class="m">gesamt</span></div><div><b>${nf(p.km)} km</b><span class="m">Strecke</span></div><div><b>${p.stops.length ? dur(ch / 60) : 'keine'}</b><span class="m">Ladezeit</span></div></div>
   <div class="dv"><button type="button" class="go" data-drive>Fahransicht starten</button>${D ? '<button type="button" data-resume>Laufende Fahrt fortsetzen</button>' : ''}</div>
-  <p class="cond">${rt.wx ? `${nf(st.lo)} bis ${nf(st.hi)} °C, ${Math.abs(st.head) < 2 ? 'kaum Wind' : `im Schnitt ${nf(Math.abs(st.head))} km/h ${st.head > 0 ? 'Gegenwind' : 'Rückenwind'}`}` : $('temp').value === 'auto' ? 'Keine Wettervorhersage verfügbar, gerechnet wie bei kühlem Wetter' : 'Wetter nach deiner Auswahl'}${rt.ele ? `, ${nf(st.up)} m bergauf` : ''}. <b>${nf(st.use, 1)} kWh pro 100 km</b> statt ${nf(car.use, 1)}.</p>
+  <p class="cond">${rt.wx ? `${nf(st.lo)} bis ${nf(st.hi)} °C, ${Math.abs(st.head) < 2 ? 'kaum Wind' : `im Schnitt ${nf(Math.abs(st.head))} km/h ${st.head > 0 ? 'Gegenwind' : 'Rückenwind'}`}` : $('temp').value !== 'auto' ? 'Wetter nach deiner Auswahl' : 'Ohne Wetter gerechnet, wie an einem kühlen Tag'}${rt.ele ? `, ${nf(st.up)} m bergauf` : ''}. <b>${nf(st.use, 1)} kWh pro 100 km</b> statt ${nf(car.use, 1)}.</p>${missing(rt)}
   ${rt.st.cap ? `<p class="m">Wo ein niedrigeres Tempolimit üblich ist, rechnet der Plan mit höchstens ${nf(rt.st.cap)} km/h.</p>` : ''}${compare()}${variants()}${wide && last.key === 'auto' ? '<p class="warn">Nah an der Route reicht es nicht. Der Plan enthält einen größeren Umweg.</p>' : ''}
   <svg id="chart" role="img" aria-label="Akkustand über die Strecke"></svg>
+  <div class="pb rw"><button type="button" data-range="from">Reichweite ab Start</button><button type="button" data-range="to">Reichweite ab Ziel</button></div>
   <div class="bst"><h2>Beste Abfahrtszeit</h2><div id="best"><button type="button" data-best>Günstigste Abfahrt suchen</button></div></div>
   <div id="phone"></div>${changes()}
-  <ol class="trip"><li><span class="n"></span><div class="st"><h3>${esc(from.n)}</h3><b>${nf(o.start)} %</b><span class="m">ab ${clock(dep)}</span></div></li>${li}${drive(p.tail.km, p.tail.h)}<li><span class="n"></span><div class="st"><h3>${esc(to.n)}</h3><b>${nf(p.soc)} %</b><span class="m">an ${day(when(p.h))}${clock(when(p.h))}</span></div></li></ol>
+  <ol class="trip"><li><span class="n"></span><div class="st"><h3>${esc(from.n)}</h3><b>${nf(o.start)} %</b><span class="m">ab ${clock(dep)}</span><div class="pb"><button type="button" data-range="from">Reichweite</button></div></div></li>${li}${drive(p.tail.km, p.tail.h)}<li><span class="n"></span><div class="st"><h3>${esc(to.n)}</h3><b>${nf(p.soc)} %</b><span class="m">an ${day(when(p.h))}${clock(when(p.h))}</span>
+    <div class="dose"><label for="goal-s">Akku am Ziel mindestens <output>${nf(goalNow())} %</output></label><input type="range" id="goal-s" data-goal min="5" max="100" value="${goalNow()}"><p class="m">${goalText(goalNow())}</p></div>
+    <div class="pb"><button type="button" data-range="to">Reichweite</button>${side[dir].arrive == null ? '' : '<button type="button" data-goalauto>Wieder automatisch</button>'}</div></div></li></ol>
   <div class="src m"><p>${p.stops.length ? `${f} Stopp${f === 1 ? '' : 's'} mit festem, ${p.stops.length - f} mit variablem Tarif. ` : ''}Preise vom ${slashes(stand)}, gerechnet mit dem Tarif bei Ankunft und 5 % Ladeverlust. Maut${rt.ele ? '' : ', Höhenmeter'} und Blockiergebühren sind nicht enthalten.${rt.rough ? ' Strecke und Fahrzeit sind geschätzt.' : ''}</p>
   <p>Preise: <a href="https://github.com/Niek/tesla-superchargers" target="_blank" rel="noopener">tesla-superchargers</a>. ${server ? 'Belegung: <a href="https://github.com/binary-butterfly/ocpdb" target="_blank" rel="noopener">OCPDB, MobiData BW</a>, <a href="https://transportdata.be/dataset/tesla-api" target="_blank" rel="noopener">Tesla Belgien</a>. Route: OSRM. Wetter und Höhe: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, Copernicus. ' : ''}Kein Angebot von Tesla.</p></div>`;
   chart(); phone(); if (best && best.L === last && best.L.p === p) drawBest(); else best = null;
@@ -448,7 +491,7 @@ let D = null, planB = null, wake = null; const dlg = $('drv');
 try { D = JSON.parse(localStorage.getItem('ladekurs-fahrt')); if (!D?.stops || Date.now() - D.at > 24 * 36e5) D = null; } catch {}
 const keepDrive = () => { try { if (!D || D.to.gps) return localStorage.removeItem('ladekurs-fahrt'); D.at = Date.now(); localStorage.setItem('ladekurs-fahrt', JSON.stringify({ ...D, from: D.from.gps ? { n: D.from.n, gps: true } : D.from })); } catch {} };
 const pack = q => ({ id: q.s.id, arr: q.arr, dep: q.dep, min: q.min, km: q.legKm, h: q.legH, eur: q.eur, rate: q.rate });
-function startDrive() { const { p, from, to, dep, o, car } = last; D = { i: 0, here: false, leave: Math.max(Date.now(), +dep), start: o.start, from, to, car, key: $('car').value, stops: p.stops.map(pack), tail: { km: p.tail.km, h: p.tail.h }, end: p.soc }; planB = null; openDrive(); render(); }
+function startDrive() { const { p, from, to, dep, o, car } = last; D = { i: 0, here: false, leave: Math.max(Date.now(), +dep), start: o.start, from, to, car, key: $('car').value, stops: p.stops.map(pack), tail: { km: p.tail.km, h: p.tail.h }, end: p.soc, arrive: o.arrive, max: o.max }; planB = null; openDrive(); render(); }
 function openDrive() { D.open = true; keepDrive(); if (!dlg.open) dlg.showModal(); drawDrive(); awake(); }
 async function awake() { try { if (D?.open && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch {} }
 function closeDrive(end) { if (end) { D = null; planB = null; } else if (D) D.open = false; keepDrive(); wake?.release().catch(() => {}); if (dlg.open) dlg.close(); if (last) render(); }
@@ -485,7 +528,7 @@ async function findB(auto) {
   const none = '<p class="warn">Mit deinem Akkustand ist keine andere Station erreichbar. Fahr zur geplanten Station und warte dort, oder senke in den Einstellungen die Reserve.</p>';
   try {
     const r = await through([], A, D.to); if (!r) return put(none); const wx = await weather(r, D.leave), speed = +$('speed').value, rt = K.energize(r, D.leave, D.car.use, wx, $('temp').value === 'auto' ? 1.1 : +$('temp').value, speed ? { v: speed, land: lands(r) } : null);
-    const o = rules(D.leave, soc, num('arrive')), all = K.along(rt, sites.filter(x => x !== s), 15), cur = K.along(rt, [s], 30)[0]; if (!cur) return put(none);
+    const o = rules(D.leave, soc, D.arrive ?? num('arrive'), D.max ? { max: D.max } : {}), all = K.along(rt, sites.filter(x => x !== s), 15), cur = K.along(rt, [s], 30)[0]; if (!cur) return put(none);
     const via = x => K.plan(rt, [{ ...x, pin: true }, ...all.filter(y => y.km > x.km)], D.car, o), base = via(cur), blocked = x => { const l = live?.[x.id]; return l && l.lag <= .5 && !l.f; };
     // Was nach der Uhr schon hinter dem Auto liegt, fällt weg
     const gone = D.here ? cur.km : cur.km * Math.max(0, Math.min(1, (Date.now() - D.leave) / 36e5 / S.h)), rest = D.stops.slice(D.i), ref = base.ok ? base : { eur: rest.reduce((a, q) => a + q.eur, 0), h: rest.reduce((a, q) => a + q.h + q.min / 60 + 1 / 12, 0) + D.tail.h };
@@ -529,12 +572,15 @@ new ResizeObserver(chart).observe($('res')); new ResizeObserver(() => map.invali
 function act(b) {
   const d = b.dataset, near = () => { if (innerWidth < 1180) $('map').scrollIntoView({ behavior: 'smooth' }); };
   if ('edit' in d) { const f = b.closest('.st').querySelector('.own'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
+  else if ('meteo' in d) { b.disabled = true; b.textContent = 'Wird geladen …'; legs.clear(); reMeteo(); }
+  else if ('range' in d) { map.closePopup(); wave(endOf(d.range)); near(); }
+  else if ('goalauto' in d) setGoal(null);
   else if ('drive' in d) startDrive();
   else if ('resume' in d) openDrive();
   else if ('leg' in d) { stage = +d.leg; phone(); }
   else if ('copy' in d) copyTrip();
   else if ('send' in d) navigator.share({ title: 'Reiseplan', text: trip4 }).catch(e => { if (e.name !== 'AbortError') copyTrip(); });
-  else if ('reset' in d) { const S = side[dir]; S.note = ''; if (d.reset) S.charge.delete(d.reset); else S.charge.clear(); calc(); }
+  else if ('reset' in d) { const S = side[dir]; S.note = ''; if (d.reset) S.charge.delete(d.reset); else { S.charge.clear(); S.arrive = null; } calc(); }
   else if ('var' in d) choose(d.var);
   else if ('dir' in d) { aim(d.dir); show(true); }
   else if ('best' in d) findBest();
@@ -551,10 +597,10 @@ function act(b) {
 }
 $('res').onclick = e => { const b = e.target.closest('button'); if (b && !b.closest('.own')) act(b); };
 $('res').addEventListener('input', e => {
-  if (e.target.id === 'add') return addList(); const id = e.target.dataset.dose; if (!id) return;
+  if (e.target.id === 'add') return addList(); if ('goal' in e.target.dataset) { const v = +e.target.value, box = e.target.closest('.dose'); box.querySelector('output').textContent = v + ' %'; box.querySelector('p').innerHTML = goalText(v); return; } const id = e.target.dataset.dose; if (!id) return;
   const q = last.p.stops.find(q => q.s.id === id), d = +e.target.value, box = e.target.closest('.dose'); box.querySelector('output').textContent = d + ' %'; box.querySelector('p').innerHTML = dose(q, d);
 });
-$('res').addEventListener('change', async e => { const id = e.target.dataset.dose; if (!id) return; const S = side[dir]; S.charge.set(id, +e.target.value); S.touch = id; S.note = ''; await calc(); document.querySelector(`[data-dose="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); });
+$('res').addEventListener('change', async e => { if ('goal' in e.target.dataset) { await setGoal(+e.target.value); $('goal-s')?.focus({ preventScroll: true }); return; } const id = e.target.dataset.dose; if (!id) return; const S = side[dir]; S.charge.set(id, +e.target.value); S.touch = id; S.note = ''; await calc(); document.querySelector(`[data-dose="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); });
 $('map').addEventListener('click', e => { const b = e.target.closest?.('.pb button'); if (b) { e.stopPropagation(); act(b); } }, true);
 
 /* ---------- Reichweitenwelle ---------- */
@@ -563,18 +609,23 @@ const wv = { s: null, r: null, cur: 0, to: 0, t0: 0, raf: 0, own: false }, svg =
 const ring = (o) => L.polygon([], { renderer: svg, pane: 'wave', interactive: false, color: '#00a05a', ...o });
 const wEmpty = ring({ weight: 2, dashArray: '5 7', opacity: .8, fill: false }), wFill = ring({ weight: 3, fillOpacity: .2 }), wPulse = [0, 1].map(() => ring({ weight: 4, fill: false })), wAll = L.layerGroup([wEmpty, wFill, ...wPulse]);
 const perKm = () => num('use') * tempF() * K.speedFactor(+$('speed').value) / num('kwh');          // Prozentpunkte je km
-const stopOf = () => last?.p.ok && last.p.stops.find(q => q.s === wv.s);
+const stopOf = () => last?.p?.ok && (wv.s.end ? { arr: 0, dep: wv.s.end === 'from' ? last.o.start : goalNow() } : last.p.stops.find(q => q.s === wv.s));
+const endOf = w => ({ end: w, n: last[w].n, a: last[w].a, o: last[w].o });   // Start oder Ziel wie eine Station behandeln
 function wave(s) {
   wv.s = s; wv.own = false; wv.r = K.reach(graph, [s.a, s.o], 100 / perKm()); wv.max = 100 / perKm(); wv.cur = 0; wv.t0 = performance.now();
   const q = stopOf(); $('w-soc').value = Math.round(q ? q.dep : num('max')); $('w').hidden = false; map.invalidateSize(); wAll.addTo(map); waveSet(true); cancelAnimationFrame(wv.raf); waveStep(performance.now());
 }
+function waveFit(km) { map.fitBounds(L.latLngBounds(wv.r.shape(km)), { padding: [16, 16], paddingTopLeft: innerWidth < 700 ? [16, 16] : [16, 110] }); }
 function waveSet(fit) {
   const s = wv.s; if (!s) return; const soc = +$('w-soc').value, q = stopOf(), res = num('reserve'), full = soc / perKm(); low = soc <= res; wv.to = (low ? soc : soc - res) / perKm();
   for (const l of [wFill, ...wPulse]) l.setStyle({ color: low ? '#e6261f' : '#00a05a' }); $('w-n').classList.toggle('low', low);
   const n = wv.r.inside(wv.to, sites);
-  $('w-t').textContent = title(s); $('w-n').textContent = nf(wv.to) + ' km'; $('w-d').textContent = low ? `mit ${nf(soc)} %, dann ist der Akku ganz leer. Deine Reserve von ${nf(res)} % ist hier schon erreicht. ${n} Supercharger in Reichweite.` : `mit ${nf(soc)} % bis ${nf(res)} % Reserve. Gestrichelt: bis der Akku leer ist (${nf(full)} km). ${n} Supercharger in Reichweite.`;
-  $('w-b').innerHTML = q ? [['Ankunft', q.arr], ['Geladen', q.dep]].map(([t, v]) => `<button type="button" data-soc="${Math.round(v)}" aria-pressed="${Math.round(v) === soc}">${t} ${nf(v)} %</button>`).join('') : '';
-  wEmpty.setLatLngs(wv.r.shape(full)); if (fit) map.fitBounds(wEmpty.getBounds(), { padding: [16, 16], paddingTopLeft: innerWidth < 700 ? [16, 16] : [16, 110] });
+  $('w-t').textContent = s.end ? s.n : title(s); $('w-n').textContent = nf(wv.to) + ' km'; $('w-d').textContent = low ? `mit ${nf(soc)} %, dann ist der Akku ganz leer. Deine Reserve von ${nf(res)} % ist hier schon erreicht. ${n} Supercharger in Reichweite.` : `mit ${nf(soc)} % bis ${nf(res)} % Reserve. Gestrichelt: bis der Akku leer ist (${nf(full)} km). ${n} Supercharger in Reichweite.`;
+  const set = !q ? [] : s.end === 'from' ? [['Geplant', q.dep], ['Voll', 100]] : s.end ? [['Ankunft', q.dep], ['Halb voll', 50], ['Fast voll', 80]] : [['Ankunft', q.arr], ['Geladen', q.dep]];
+  $('w-b').innerHTML = set.filter((x, i) => !i || !s.end || x[1] !== Math.round(set[0][1])).map(([t, v]) => `<button type="button" data-soc="${Math.round(v)}" aria-pressed="${Math.round(v) === soc}">${t} ${nf(v)} %</button>`).join('');
+  $('w-p').innerHTML = !q || !s.end ? '' : s.end === 'from' ? (soc !== Math.round(q.dep) && (dir === 'out' || soc > q.dep) ? `<button type="button" data-wstart>Mit ${soc} % losfahren</button>` : '')
+    : soc !== goalNow() ? '<p>Loslassen, dann wird die Route neu gerechnet.</p>' : side[dir].arrive == null ? '<p>Zieh den Regler, wenn du mit mehr Akku ankommen willst. Die Ladestopps davor werden dann angepasst.</p>' : `${side[dir].note ? `<p>${esc(side[dir].note)}</p>` : ''}<p>Mit ${soc} % ankommen: ${goalDelta()}</p><button type="button" data-goalauto>Wieder automatisch</button>`;
+  wEmpty.setLatLngs(wv.r.shape(full)); if (fit) waveFit(s.end === 'to' ? Math.max(full, wv.max * .5) : full);
 }
 function waveStep(now) {
   if (!wv.s) return; const quiet = still.matches, before = wv.cur;
@@ -586,9 +637,12 @@ function waveStep(now) {
 function waveEnd() { wv.s = null; cancelAnimationFrame(wv.raf); wv.raf = 0; wAll.remove(); wFill.setLatLngs([]); $('w').hidden = true; }
 const kick = () => { if (!wv.raf && wv.s) wv.raf = requestAnimationFrame(waveStep); };
 // Nach einer Neuberechnung: Ladestand des Stopps und Verbrauch übernehmen
-function follow() { if (!wv.s) return; const m = 100 / perKm(); if (Math.abs(m - wv.max) > .01) { wv.max = m; wv.r = K.reach(graph, [wv.s.a, wv.s.o], m); } const q = stopOf(); if (q && !wv.own) $('w-soc').value = Math.round(q.dep); waveSet(); kick(); }
+function follow() { if (!wv.s) return; if (wv.s.end) { const e = endOf(wv.s.end); if (e.a !== wv.s.a || e.o !== wv.s.o) return wave(e); wv.own = false; } const m = 100 / perKm(); if (Math.abs(m - wv.max) > .01) { wv.max = m; wv.r = K.reach(graph, [wv.s.a, wv.s.o], m); } const q = stopOf(); if (q && !wv.own) $('w-soc').value = Math.round(q.dep); waveSet(); kick(); }
 $('w-soc').addEventListener('input', () => { wv.own = true; waveSet(); kick(); });
-$('w-b').onclick = e => { const b = e.target.closest('button'); if (b) { $('w-soc').value = b.dataset.soc; wv.own = true; waveSet(); kick(); } };
+const applyGoal = () => { if (wv.s?.end === 'to' && last?.p?.ok && +$('w-soc').value !== goalNow()) setGoal(+$('w-soc').value).then(() => { if (wv.s?.end) { const km = +$('w-soc').value / perKm(); if (!map.getBounds().contains(L.latLngBounds(wv.r.shape(km)))) waveFit(km); } }); };
+$('w-soc').addEventListener('change', applyGoal);
+$('w-p').onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('goalauto' in b.dataset) return setGoal(null); $(dir === 'out' ? 'soc' : 'stay').value = $('w-soc').value; range(); save(); calc(); };
+$('w-b').onclick = e => { const b = e.target.closest('button'); if (b) { $('w-soc').value = b.dataset.soc; wv.own = true; waveSet(); kick(); applyGoal(); } };
 $('w-x').onclick = waveEnd;
 
 $('res').addEventListener('submit', e => { e.preventDefault(); setOwn(e.target.dataset.own, parseFloat(e.target.querySelector('input').value)); });
@@ -623,7 +677,7 @@ async function pull(first) {
 (async () => {
   try {
     try { server = (await get('api/status')).app === 'ladekurs'; } catch {}
-    if (!server) try { const m = await import('./sources.js?v=7'); offline = true; await m.API.rates(); direct = m.API; server = true; offline = false; } catch {}
+    if (!server) try { const m = await import('./sources.js?v=8'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
     const box = p => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
     const [c, t, r, land, lakes] = await Promise.all([prices(), get('data/cities.json'), get('data/roads.json'), server ? [] : get('data/land.json'), server ? [] : get('data/lakes.json')]);
     sites = c; cities = t.map(x => ({ n: x[0], c: x[1], a: x[2], o: x[3], k: [norm(x[0]), norm2(x[0])] }));
@@ -636,5 +690,6 @@ async function pull(first) {
     paint(); range(); await calc(true); labels(); learned(); if (D?.open) openDrive();
   } catch (e) { console.error(e); $('state').textContent = 'Daten konnten nicht geladen werden. Lade die Seite neu.'; $('load')?.remove(); }
 })();
+addEventListener('online', () => { if (offline) location.reload(); });
 if ('serviceWorker' in navigator && !/claude/.test(location.hostname)) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }

@@ -160,7 +160,7 @@
   /* ---------- Berge und Wetter ---------- */
   // Punkte, an denen die Höhe abgefragt wird
   function samples(l) {
-    const len = l.km[l.km.length - 1], step = Math.min(4, Math.max(.8, len / 480)), out = []; let next = 0;
+    const len = l.km[l.km.length - 1], step = Math.min(6, Math.max(.8, len / 160)), out = []; let next = 0;
     l.km.forEach((k, i) => { while (k >= next || i === l.km.length - 1 && !out.done) { const a = i ? l.km[i - 1] : 0, f = k > a ? Math.min(1, (Math.min(next, k) - a) / (k - a)) : 0, p = l.p[i], q = l.p[i - 1] || p; out.push({ km: Math.min(next, k), a: q[0] + (p[0] - q[0]) * f, o: q[1] + (p[1] - q[1]) * f, h: (i ? l.h[i - 1] : 0) + (l.h[i] - (i ? l.h[i - 1] : 0)) * f }); if (next >= k) out.done = i === l.km.length - 1; next += step; if (out.done) break; } });
     return [...out];
   }
