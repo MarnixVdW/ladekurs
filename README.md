@@ -2,7 +2,7 @@
 
 A trip planner for charging electric cars at Tesla Superchargers in Europe. Enter a start, a destination and your car, and Ladekurs works out where to stop, how much to charge and what the trip will cost.
 
-It runs entirely in the browser, with no account, no ads and no build step. The interface is in **German**.
+It runs entirely in the browser, with no account, no ads and no build step. The interface is available in **English, French, Dutch and German**.
 
 > This is an unofficial hobby project. It is not affiliated with or endorsed by Tesla. Prices, availability and range are estimates, so check the Tesla app before you rely on them.
 
@@ -99,6 +99,7 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 | `index.html` | Page and styles |
 | `app.js` | Interface, map and drive view |
 | `planner.js` | Route, consumption, charging and cost calculations |
+| `lang.js` | English, French and Dutch texts, one row per sentence |
 | `terrain.js` | Reads elevation from terrain tiles |
 | `sources.js` | Fetches data from the services above |
 | `belgien.mjs` | Fetches Belgian availability in the GitHub Action |
@@ -108,5 +109,7 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 The app is plain JavaScript. It includes [Leaflet](https://leafletjs.com/) (BSD-2-Clause) for the map and [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) for QR codes.
 
 ## Contributing
+
+For a better translation, edit the matching row in `lang.js`. The German sentence on the left is the key, so leave it as it is.
 
 Bug reports and corrections are welcome as GitHub issues. Please include your browser and the version shown under the title, and leave out private addresses.
