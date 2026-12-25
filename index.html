@@ -2,7 +2,7 @@
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ladekurs</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Ladekurs"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#0e1116" media="(prefers-color-scheme:dark)">
-<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten, markiert feste und variable Tarife, rechnet Wetter und Berge ein, plant Hin- und Rückfahrt, sucht die günstigste Abfahrtszeit, rechnet mit Wunschtempo und eigenen Lademengen, speichert eigene Fahrzeuge, begleitet unterwegs mit einer großen Fahransicht samt Plan B bei vollen Stationen, lässt Stationen tauschen und zeigt die Reichweite ab einem Supercharger als Welle auf der Karte. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
+<meta name="claude:search" content="Routenplaner für E-Autos mit Tesla Superchargern in Europa. Start, Ziel (Ort, Koordinaten, mit Server auch Adresse) und Akkugröße eingeben; die Seite berechnet Reichweite, Ladestopps, Fahrzeit und Kosten, markiert feste und variable Tarife, rechnet Wetter und Berge ein, plant Hin- und Rückfahrt, sucht die günstigste Abfahrtszeit, rechnet mit Wunschtempo und eigenen Lademengen, speichert eigene Fahrzeuge, begleitet unterwegs mit einer großen Fahransicht samt Plan B bei vollen Stationen, lässt Stationen tauschen und zeigt die Reichweite ab einem Supercharger als Welle auf der Karte. Auf Deutsch, Englisch, Französisch und Niederländisch. Dreispaltige Ansicht mit Formular, Karte und Ladeplan als Linie, ähnlich wie Chargemap oder A Better Routeplanner.">
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&display=swap">
 <style>
@@ -35,11 +35,14 @@ button{min-height:44px;border:0;border-radius:8px;background:var(--field);paddin
 .ac li{padding:10px;border-radius:7px;cursor:pointer;font-weight:500}.ac li[aria-selected=true],.ac li:hover{background:var(--field)}
 .go{width:100%;background:var(--red);color:#fff;font-weight:800;font-size:17px;min-height:50px}
 .range{background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 14px}.range b{display:block;font-size:34px;font-weight:800;line-height:1.1}
+@media(max-width:1179px){.map.pop .leaflet-top.leaflet-right,.map.pop .key{display:none}}
+.leaflet-container a.leaflet-popup-close-button{width:40px;height:40px;font-size:24px;line-height:38px}.pop>b:first-child{padding-right:26px;display:block}
+.hd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center}.hd p{grid-column:1/-1}.hd select{width:auto;font-size:14px}
 details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointer;font-weight:600;padding:10px 0}details>div{display:grid;gap:12px}
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div><h1>Ladekurs</h1><p class="m">Route planen, passend laden, Kosten kennen. Version 11</p></div>
+  <div class="hd"><h1>Ladekurs</h1><select id="lang" aria-label="Sprache"><option value="de" lang="de">Deutsch<option value="en" lang="en">English<option value="fr" lang="fr">Français<option value="nl" lang="nl">Nederlands</select><p class="m"><span>Route planen, passend laden, Kosten kennen.</span> <span>Version</span> 12</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
@@ -146,5 +149,5 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=11"></script><script src="planner.js?v=11"></script><script src="terrain.js?v=11"></script><script src="app.js?v=11"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=12"></script><script src="planner.js?v=12"></script><script src="terrain.js?v=12"></script><script src="lang.js?v=12"></script><script src="app.js?v=12"></script>
 </body></html>
