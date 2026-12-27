@@ -88,8 +88,24 @@
 
   /* ---------- Laden: typische 400-V-Kurve, begrenzt durch Auto und Säule ---------- */
   const CURVE = [[0, .9], [.05, 1], [.2, .97], [.3, .74], [.4, .58], [.5, .46], [.6, .37], [.7, .28], [.8, .2], [.9, .11], [1, .04]];
-  const share = s => { for (let i = 1; i < CURVE.length; i++) if (s <= CURVE[i][0]) { const [a, x] = CURVE[i - 1], [b, y] = CURVE[i]; return x + (y - x) * (s - a) / (b - a); } return .04; };
-  const power = (soc, car, kw) => Math.min(share(soc / 100) * car.kw, kw * .97);
+  // Andere Marken: weniger Spitze, dafür länger gehalten (typischer 400-Volt-Verlauf)
+  const OTHER = [[0, .75], [.08, .95], [.15, 1], [.35, .92], [.5, .75], [.6, .6], [.7, .46], [.8, .32], [.9, .17], [1, .05]];
+  const share = (s, C) => { for (let i = 1; i < C.length; i++) if (s <= C[i][0]) { const [a, x] = C[i - 1], [b, y] = C[i]; return x + (y - x) * (s - a) / (b - a); } return .04; };
+  // Kennt man die Zeit von 10 auf 80 %, wird der Verlauf flacher oder steiler (Exponent g), bis genau diese Zeit herauskommt.
+  // Reicht die Höchstleistung dafür nicht oder ist sie viel zu hoch, wird sie angepasst.
+  const fits = new Map();
+  function fit(car) {
+    const id = [car.kwh, car.kw, car.min || 0, car.other ? 1 : 0].join(); let f = fits.get(id); if (f) return f;
+    const C = car.other ? OTHER : CURVE; f = { C, g: 1, kw: car.kw };
+    if (car.min > 0) {
+      const mins = g => { let t = 0; for (let s = 10.25; s < 80; s += .5) t += car.kwh * .005 / (car.kw * share(s / 100, C) ** g) * 60; return t; };
+      let lo = .25, hi = 3; if (mins(.25) >= car.min) hi = .25; else if (mins(3) <= car.min) lo = 3;
+      for (let i = 0; i < 40 && hi > lo; i++) { const m = (lo + hi) / 2; if (mins(m) > car.min) hi = m; else lo = m; }
+      f.g = (lo + hi) / 2; f.kw = car.kw * mins(f.g) / car.min;
+    }
+    if (fits.size > 200) fits.clear(); fits.set(id, f); return f;
+  }
+  const power = (soc, car, kw) => { const f = fit(car); return Math.min(Math.max(.03, share(soc / 100, f.C) ** f.g) * f.kw, kw * .97); };
   const LOSS = 1.05;                    // abgerechnet wird, was aus der Säule kommt
   const TZ = { GB: -1, IE: -1, PT: -1, FI: 1, EE: 1, LT: 1, RO: 1, GR: 1, TR: 2 };
   function rateAt(s, tar, hour) {       // hour = Ortszeit 0–24
@@ -109,6 +125,7 @@
     // Ladezeit-Tabelle je Säulenleistung
     const tab = {}; const T = kw => tab[kw] || (tab[kw] = (() => { const a = [0], b = [[0, 0, 0]]; for (let i = 0; i < 100; i++) { const p = power(i + .5, car, kw), d = car.kwh / 100 / p; a.push(a[i] + d); const z = p <= 60 ? 0 : p <= 100 ? 1 : 2, n = b[i].slice(); n[z] += d * 60; b.push(n); } return { a, b }; })());
     const at = (a, s) => { const i = Math.min(99, Math.floor(s)); return a[i] + (a[i + 1] - a[i]) * (s - i); };
+    // Für unter 8 Minuten Laden lohnt sich das Anhalten kaum: solche Stopps bekommen einen kleinen Malus
     let best = null, reach = 0;
     for (let i = 0; i <= N; i++) {
       const X = P[i], labs = [...L[i].values()].sort((a, b) => b.soc - a.soc); let lo = Infinity;   // P[i].pin: hier muss angehalten werden
@@ -131,7 +148,7 @@
           const Y = P[j], km = Y.km - X.km + X.off + Y.off, soc = q.d - (Y.e - X.e + X.off + Y.off) * per, end = j > N;
           pk = Math.max(pk, top[j]); if (q.d - (pk - X.e + X.off) * per < o.reserve * .4) break;
           if (soc < (end ? o.arrive : o.reserve)) continue;
-          const dh = Y.h - X.h + (X.off + Y.off) / 45, t = l.t + q.t + dh, m = l.m + q.m, pen = (l.pen || 0) + (i && o.penalty && isVar(X.s) ? o.penalty : 0), c = t * o.vot + m * o.money + pen, k = Math.round(soc * 2);
+          const dh = Y.h - X.h + (X.off + Y.off) / 45, t = l.t + q.t + dh, m = l.m + q.m, pen = (l.pen || 0) + (i && o.penalty && isVar(X.s) ? o.penalty : 0) + (i && !X.pin ? Math.max(0, .13 - q.ch) * Math.max(o.vot, 15) * 2 : 0), c = t * o.vot + m * o.money + pen, k = Math.round(soc * 2);
           reach = Math.max(reach, Y.km);
           const old = L[j].get(k); if (old && old.c <= c) continue;
           const lab = { soc, c, t, m, pen, from: l, i, q, km, dh };

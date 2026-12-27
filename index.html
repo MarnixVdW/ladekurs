@@ -42,7 +42,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div class="hd"><h1>Ladekurs</h1><select id="lang" aria-label="Sprache"><option value="de" lang="de">Deutsch<option value="en" lang="en">English<option value="fr" lang="fr">Français<option value="nl" lang="nl">Nederlands</select><p class="m"><span>Route planen, passend laden, Kosten kennen.</span> <span>Version</span> 12</p></div>
+  <div class="hd"><h1>Ladekurs</h1><select id="lang" aria-label="Sprache"><option value="de" lang="de">Deutsch<option value="en" lang="en">English<option value="fr" lang="fr">Français<option value="nl" lang="nl">Nederlands</select><p class="m"><span>Route planen, passend laden, Kosten kennen.</span> <span>Version</span> 13</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
@@ -54,7 +54,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
   <div id="back" hidden><div class="wh" role="group" aria-label="Rückfahrt ab"><label for="rdep-d">Rückfahrt ab</label><div><span class="da"><input id="rdep-d" inputmode="numeric" placeholder="TT/MM/JJJJ" maxlength="10" aria-label="Rückfahrt ab, Datum als Tag, Monat, Jahr"><span class="ca"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg><input type="date" id="rdep-c" aria-label="Rückfahrt ab, Kalender öffnen"></span></span><select id="rdep-h" aria-label="Rückfahrt ab, Stunde"></select><b>:</b><select id="rdep-m" aria-label="Rückfahrt ab, Minute"></select></div><input type="hidden" id="rdep"></div><div class="g2"><label>Am Ziel laden bis (%)<input id="stay" type="number" min="0" max="100" step="5" inputmode="numeric"></label><label>Strom dort (pro kWh)<input id="stayp" type="number" min="0" max="2" step="0.01" inputmode="decimal"></label></div><p class="m">0 % heißt: Du lädst am Ziel nicht.</p></div>
   <div><label>Fahrzeug<select id="car"></select></label><div class="cb"><button type="button" id="car-n">Neues Fahrzeug</button><button type="button" id="car-e" hidden>Bearbeiten</button></div></div>
   <div class="g2">
-    <label>Akku nutzbar (kWh)<input id="kwh" type="number" min="15" max="250" step="0.5" inputmode="decimal"></label>
+    <label>Akku nutzbar (kWh)<input id="kwh" type="number" min="15" max="250" step="0.1" inputmode="decimal"></label>
     <label>kWh pro 100 km<input id="use" type="number" min="8" max="60" step="0.1" inputmode="decimal"></label>
     <label>Akku am Start (%)<input id="soc" type="number" min="5" max="100" inputmode="numeric"></label>
     <label>Wetter<select id="temp"><option value="auto">Vorhersage<option value="1">mild (ab 15 °C)<option value="1.1">kühl (0–15 °C)<option value="1.25">Frost (unter 0 °C)</select></label>
@@ -70,6 +70,8 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
       <label>Akku am Ziel (%)<input id="arrive" type="number" min="0" max="90"></label>
       <label>Laden bis höchstens (%)<input id="max" type="number" min="30" max="100" step="5"></label>
       <label>Ladeleistung Auto (kW)<input id="kw" type="number" min="20" max="400"></label>
+      <label>10 bis 80 % in Minuten<input id="mins" type="number" min="8" max="180" inputmode="numeric" placeholder="freiwillig"></label>
+      <label>Marke<select id="brand"><option value="tesla">Tesla<option value="other">Andere Marke</select></label>
       <label>Strom zu Hause (pro kWh)<input id="home" type="number" min="0" max="2" step="0.01"></label>
       <label>Währung<select id="cur"><option>EUR<option>CHF</select></label>
       <label>Abstand zur Route<select id="off"><option value="3">bis 3 km<option value="6">bis 6 km<option value="12">bis 12 km</select></label>
@@ -83,7 +85,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
     <div id="r-out" class="lr" role="status"></div>
   </div></details>
 </form>
-<dialog id="cars" class="dl" aria-labelledby="c-t"><h2 id="c-t">Neues Fahrzeug</h2><form id="c-form" autocomplete="off"><label>Name<input id="c-n" maxlength="40" required placeholder="z. B. Mein Tesla"></label><div class="g2"><label>Akku nutzbar (kWh)<input id="c-kwh" type="number" min="15" max="250" step="0.5" inputmode="decimal" required></label><label>kWh pro 100 km<input id="c-use" type="number" min="8" max="60" step="0.1" inputmode="decimal" required></label><label>Ladeleistung bis (kW)<input id="c-kw" type="number" min="20" max="400" inputmode="numeric" required></label></div><p class="m">Verbrauch bei 20 °C und 120 km/h.</p><div class="cb"><button class="pri">Speichern</button><button type="button" id="c-no">Abbrechen</button><button type="button" id="c-del">Löschen</button></div></form></dialog>
+<dialog id="cars" class="dl" aria-labelledby="c-t"><h2 id="c-t">Neues Fahrzeug</h2><form id="c-form" autocomplete="off"><label>Name<input id="c-n" maxlength="40" required placeholder="z. B. Mein Tesla"></label><div class="g2"><label>Akku nutzbar (kWh)<input id="c-kwh" type="number" min="15" max="250" step="0.1" inputmode="decimal" required></label><label>kWh pro 100 km<input id="c-use" type="number" min="8" max="60" step="0.1" inputmode="decimal" required></label><label>Ladeleistung bis (kW)<input id="c-kw" type="number" min="20" max="400" inputmode="numeric" required></label><label>10 bis 80 % in Minuten<input id="c-min" type="number" min="8" max="180" inputmode="numeric" placeholder="freiwillig"></label><label>Marke<select id="c-brand"><option value="tesla">Tesla<option value="other">Andere Marke</select></label></div><label>Dein Tarif<select id="c-tar"><option value="m">Tesla oder mit Supercharging-Abo<option value="x">Andere Marke ohne Abo</select></label><p class="m">Verbrauch bei 20 °C und 120 km/h. Ladeleistung und Minuten gelten für Schnellladen mit Gleichstrom (DC). Autos mit 800 Volt laden am Supercharger oft langsamer als im Datenblatt.</p><div class="cb"><button class="pri">Speichern</button><button type="button" id="c-no">Abbrechen</button><button type="button" id="c-del">Löschen</button></div></form></dialog>
 <dialog id="drv" aria-label="Fahransicht"><div id="drv-b"></div></dialog>
 <dialog id="ask" aria-labelledby="ask-t"><h2 id="ask-t">Standort einmal verwenden?</h2><p>Ladekurs fragt ihn nur jetzt ab und speichert ihn nicht. Für die Berechnung geht er an die Dienste für Route, Höhe und Wetter.</p><div><button type="button" id="ask-yes">Einmal verwenden</button><button type="button" id="ask-no">Abbrechen</button></div></dialog>
 
@@ -149,5 +151,5 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=12"></script><script src="planner.js?v=12"></script><script src="terrain.js?v=12"></script><script src="lang.js?v=12"></script><script src="app.js?v=12"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=13"></script><script src="planner.js?v=13"></script><script src="terrain.js?v=13"></script><script src="lang.js?v=13"></script><script src="app.js?v=13"></script>
 </body></html>

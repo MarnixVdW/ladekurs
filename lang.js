@@ -355,7 +355,6 @@
     ["Auswerten","Calculate","Calculer","Berekenen"],
     ["Name","Name","Nom","Naam"],
     ["Ladeleistung bis (kW)","Max. charging power (kW)","Puissance de charge max. (kW)","Laadvermogen tot (kW)"],
-    ["Verbrauch bei 20 °C und 120 km/h.","Consumption at 20 °C and 120 km/h.","Consommation à 20 °C et 120 km/h.","Verbruik bij 20 °C en 120 km/u."],
     ["Abbrechen","Cancel","Annuler","Annuleren"],
     ["Standort einmal verwenden?","Use your location once?","Utiliser votre position une fois ?","Je locatie één keer gebruiken?"],
     ["Ladekurs fragt ihn nur jetzt ab und speichert ihn nicht. Für die Berechnung geht er an die Dienste für Route, Höhe und Wetter.","Ladekurs only asks for it now and doesn't save it. To plan the trip, it's sent to the services for routes, elevation and weather.","Ladekurs ne la demande que maintenant et ne l'enregistre pas. Pour le calcul, elle est transmise aux services d'itinéraires, d'altitude et de météo.","Ladekurs vraagt je locatie alleen nu op en bewaart hem niet. Voor de berekening gaat hij naar de diensten voor route, hoogte en weer."],
@@ -380,7 +379,14 @@
     ["Reichweite schließen","Close range","Fermer l'autonomie","Bereik sluiten"],
     ["Akkustand beim Losfahren in Prozent","Battery level when leaving, in per cent","Niveau de batterie au départ, en pour cent","Batterijniveau bij vertrek in procent"],
     ["Kartengröße, ziehen oder Pfeiltasten","Map size, drag or use the arrow keys","Taille de la carte, faire glisser ou touches fléchées","Kaartgrootte, slepen of pijltjestoetsen"],
-    ["Schließen","Close","Fermer","Sluiten"]
+    ["Schließen","Close","Fermer","Sluiten"],
+    ["Andere Marken","Other brands","Autres marques","Andere merken"],
+    ["Andere Marke","Other brand","Autre marque","Ander merk"],
+    ["Marke","Brand","Marque","Merk"],
+    ["10 bis 80 % in Minuten","10 to 80% in minutes","De 10 à 80 % en minutes","10 tot 80% in minuten"],
+    ["freiwillig","optional","facultatif","optioneel"],
+    ["Verbrauch bei 20 °C und 120 km/h. Ladeleistung und Minuten gelten für Schnellladen mit Gleichstrom (DC). Autos mit 800 Volt laden am Supercharger oft langsamer als im Datenblatt.","Consumption at 20 °C and 120 km/h. Charging power and minutes are for DC fast charging. Cars with an 800-volt system often charge more slowly at Superchargers than their spec sheet says.","Consommation à 20 °C et 120 km/h. La puissance et les minutes concernent la recharge rapide en courant continu (DC). Les voitures 800 volts chargent souvent moins vite aux Superchargeurs que sur leur fiche technique.","Verbruik bij 20 °C en 120 km/u. Laadvermogen en minuten gelden voor snelladen met gelijkstroom (DC). Auto's met 800 volt laden bij Superchargers vaak langzamer dan de specificaties aangeven."],
+    ["Bei Kälte lädt dein Auto oft langsamer als hier gerechnet. Wärm den Akku vor dem Stopp vor, wenn dein Auto das kann.","In cold weather, your car often charges more slowly than shown here. If it can, preheat the battery before the stop.","Par temps froid, votre voiture charge souvent moins vite qu'indiqué ici. Si possible, préchauffez la batterie avant l'arrêt.","Bij kou laadt je auto vaak langzamer dan hier berekend. Verwarm de batterij voor de stop voor, als je auto dat kan."]
   ];
   G.LANG = Object.fromEntries(["en","fr","nl"].map((l, i) => [l, new Map(ROWS.map(r => [r[0], r[i + 1]]))]));
 })(globalThis);
