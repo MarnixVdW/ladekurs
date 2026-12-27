@@ -19,7 +19,8 @@ It runs entirely in the browser, with no account, no ads and no build step. The 
 **Range**
 - Takes temperature, wind, hills and your motorway speed into account
 - Shows an animated range area on the map for any station, the start or the destination
-- Saves your own vehicles and can learn their real consumption, if you want it to
+- Works for Teslas and other brands: enter the 10–80% charging time from the spec sheet and the charging curve is adjusted to match
+- Saves your own vehicles with their own rate, and can learn their real consumption, if you want it to
 
 **On the road**
 - Drive view with the next stop in large type, free stalls (where available) and a navigation button
@@ -90,7 +91,7 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 - Only Superchargers open to **all car brands** are included: about 1,650 in Europe. Tesla-only sites are missing.
 - The price list is an unofficial snapshot that is updated irregularly. You can correct a price yourself in the app.
 - Traffic, roadworks, tolls and idle fees are not included.
-- Charging times are based on a typical charging curve, not on your exact car.
+- Charging times are based on typical charging curves. They assume a warm battery; charging in cold weather can take longer.
 
 ## Project files
 
