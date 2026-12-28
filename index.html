@@ -42,7 +42,7 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .state{font-size:14px;display:flex;gap:8px;align-items:baseline}.state::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--mut)}.state.on::before{background:#00a05a}.state.late::before{background:var(--var)}.ac li.note{cursor:default;color:var(--mut);font-weight:400;font-size:14px;background:none}
 </style>
 <form class="form" id="form" autocomplete="off">
-  <div class="hd"><h1>Ladekurs</h1><select id="lang" aria-label="Sprache"><option value="de" lang="de">Deutsch<option value="en" lang="en">English<option value="fr" lang="fr">Français<option value="nl" lang="nl">Nederlands</select><p class="m"><span>Route planen, passend laden, Kosten kennen.</span> <span>Version</span> 13</p></div>
+  <div class="hd"><h1>Ladekurs</h1><select id="lang" aria-label="Sprache"><option value="de" lang="de">Deutsch<option value="en" lang="en">English<option value="fr" lang="fr">Français<option value="nl" lang="nl">Nederlands</select><p class="m"><span>Route planen, passend laden, Kosten kennen.</span> <span>Version</span> 15</p></div>
   <p class="state" id="state">Daten werden geladen …</p>
   <div class="ft">
     <div class="ac"><label for="from">Start</label><input id="from" placeholder="Straße Nummer, Ort" role="combobox" aria-expanded="false" aria-controls="from-l"><ul id="from-l" role="listbox" hidden></ul></div>
@@ -63,6 +63,11 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
   <div class="range" aria-live="polite"><b id="rg">–</b><span id="rgt"></span></div>
   <label>Dein Tarif<select id="tar"><option value="m">Tesla oder mit Supercharging-Abo<option value="x">Andere Marke ohne Abo</select></label>
   <label>Planen nach<select id="goal"><option value="mix">ausgewogen<option value="fast">kurze Zeit<option value="cheap">wenig Kosten</select></label>
+  <div class="g2">
+    <label>Akku vorwärmen<select id="warm"><option value="">kein Hinweis<option value="auto">nach Temperatur<option value="15">15 min vorher<option value="20">20 min vorher<option value="30">30 min vorher<option value="40">40 min vorher</select></label>
+    <label>Andere Schnelllader<select id="near"><option value="">nicht zeigen<option value="3">bis 3 km<option value="8">bis 8 km</select></label>
+  </div>
+  <label>Standort in der Fahransicht<select id="loc"><option value="">aus<option value="tap">auf Knopfdruck<option value="live">während der Fahrt</select></label>
   <button class="go">Route berechnen</button>
   <details><summary>Weitere Einstellungen</summary><div>
     <div class="g2">
@@ -117,7 +122,12 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 .fr{font-size:clamp(20px,5.5vw,28px);font-weight:600;color:light-dark(#007a45,#3ccf8c);margin-top:-6px}.fr b{font-size:clamp(64px,20vw,104px);font-weight:800;line-height:.95}.fr.no{color:light-dark(#c41711,#ff7a74)}.fr.un{color:var(--mut);font-size:20px}.fr+.m{margin-top:-12px}
 .dn{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:12px;border-block:1.5px solid var(--line);padding:14px 0}.dn b{display:block;font-size:clamp(22px,7vw,34px);font-weight:800;line-height:1.15}.dn span{font-size:15px;color:var(--mut)}
 #drv .go{display:grid;place-items:center;min-height:68px;border-radius:12px;font-size:21px;text-decoration:none}.db{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.db>*{min-height:56px;font-size:16px}.btn2{display:grid;place-items:center;text-align:center;border-radius:8px;background:var(--field);color:var(--ink);font-weight:600;text-decoration:none;padding:0 10px}
-#pb:empty{display:none}.pl{display:grid;gap:10px}.pl h3{margin:0;font-size:20px;font-weight:800}.pl button{display:grid;gap:2px;text-align:left;padding:12px 16px;font-weight:400;font-size:16px}.pl button b:first-child{font-size:18px;font-weight:800}
+#pb:empty,#wb:empty{display:none}
+.wb{display:grid;gap:4px;border-radius:16px;padding:16px 18px;background:#0a4fd6;color:#fff;font-size:18px}.wb p{font-size:clamp(34px,10.5vw,54px);font-weight:800;line-height:1.05;overflow-wrap:break-word}.wb small{color:inherit;font-size:16px;line-height:1.35}.wb button{min-height:56px;margin-top:10px;font-size:18px;background:#fff;color:#0b0d10}
+.wb.now{background:var(--var);color:#0b0d10;animation:wb 1.6s ease-in-out infinite}.wb.now button{background:#0b0d10;color:#fff}.wb.on{background:#007a45}.wb.on p,.wb.no p{font-size:clamp(24px,7vw,34px)}.wb.on button{background:none;color:#fff;border:1.5px solid #fff9;font-size:16px;min-height:48px}.wb.no{background:var(--field);color:var(--ink)}
+@keyframes wb{50%{box-shadow:0 0 0 7px #ffb40066}}@media(prefers-reduced-motion:reduce){.wb.now{animation:none}}
+.lw{display:grid;gap:10px;border-top:1.5px solid var(--line);padding-top:14px}.lw p{margin:0}#lb{display:grid;gap:10px;justify-items:stretch}#lb:empty{display:none}#lb button{min-height:52px;font-size:16px}.lq{background:var(--field);border-radius:14px;padding:16px;display:grid;gap:10px}.lq>div{display:grid;grid-template-columns:2fr 1fr;gap:10px}.lq button:not(.go){background:var(--bg)}#drv .lq .go{min-height:52px;font-size:17px}.kf{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.wl{border-left:5px solid #0a4fd6;padding:2px 0 2px 10px;margin:6px 0}.wl.no{border-color:var(--var)}.nr{grid-column:1/-1;margin:8px 0}.nr h4{margin:0;font-size:16px;font-weight:800}.nr.nrb h4{font-size:20px}.nr p{margin:4px 0}.nr button{font-size:14px}.nr ol{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}.nr li,.trip .nr li{background:var(--field);border-radius:10px;padding:10px 14px 0;display:grid;gap:1px;font-size:15px}.trip .nr li::before{content:none}.nr.nrb li{font-size:16px}.nr li b{font-size:1.15em;font-weight:800}.pl{display:grid;gap:10px}.pl h3{margin:0;font-size:20px;font-weight:800}.pl button{display:grid;gap:2px;text-align:left;padding:12px 16px;font-weight:400;font-size:16px}.pl button b:first-child{font-size:18px;font-weight:800}
 .sf{display:grid;gap:10px}.sf form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-bottom:8px}#drv .warn{margin:0}#w-p{display:grid;gap:8px;margin-top:8px}#w-p:empty{display:none}#w-p button{font-size:14px;justify-self:start}div.warn{display:grid;gap:8px;justify-items:start}div.warn button{background:light-dark(#f1f3f5,#fff)}.rw{margin-top:10px}.dv{display:grid;gap:8px;margin:12px 0 4px}
 </style>
 <section class="map" aria-label="Karte"><div id="map"></div>
@@ -151,5 +161,5 @@ details{border-top:1.5px solid var(--line);padding-top:4px}summary{cursor:pointe
 <section class="res" id="res" aria-live="polite"><h2>Dein Ladeplan</h2><p class="m" id="load">Straßennetz wird geladen …</p></section>
 </main>
 
-<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=13"></script><script src="planner.js?v=13"></script><script src="terrain.js?v=13"></script><script src="lang.js?v=13"></script><script src="app.js?v=13"></script>
+<script src="leaflet/leaflet.js"></script><script src="qrcode.js?v=15"></script><script src="planner.js?v=15"></script><script src="terrain.js?v=15"></script><script src="lang.js?v=15"></script><script src="app.js?v=15"></script>
 </body></html>

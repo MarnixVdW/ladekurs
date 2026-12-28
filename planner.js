@@ -162,6 +162,45 @@
     const tail = legs[legs.length - 1];
     return { ok: true, stops, soc: best.soc, h: best.t, eur: best.m, km: legs.reduce((a, l) => a + l.km, 0), drive: legs.reduce((a, l) => a + l.dh, 0), tail: { km: tail.km, h: tail.dh }, per };
   }
+  // Akku vorwärmen vor Stopp i: wann einschalten? lead = Minuten oder 'auto' (nach Temperatur), limit = darunter heizt das Auto nicht mehr (%)
+  // Ergebnis: h = Stunden nach der Abfahrt, km = dann noch bis zur Station, lead = nötige, got = mögliche Minuten
+  // HEAT = Heizleistung in kW (ein EV6-Fahrer hat 4,5 abgelesen); was das Heizen kostet, bringt den Akku früher an die Grenze
+  const HEAT = 4.5;
+  const leadFor = T => T >= 20 ? 0 : T >= 10 ? 15 : T >= 0 ? 25 : 40;
+  function warmup(rt, p, i, start, lead, limit, T, kwh) {
+    const B = p.stops[i], A = i ? p.stops[i - 1] : { pos: 0, off: 0, dep: start }, n = rt.km.length - 1; if (B.min < 1) return null;
+    const val = (a, km) => { let j = rt.km.findIndex(k => k >= km); if (j < 0) return a[n]; if (!j) return a[0]; const d = rt.km[j] - rt.km[j - 1]; return a[j - 1] + (a[j] - a[j - 1]) * (d > 0 ? (km - rt.km[j - 1]) / d : 1); };
+    if (lead === 'auto') { const j = rt.km.findIndex(k => k >= B.pos); lead = leadFor(rt.tp?.[j < 1 ? n : j] ?? T); } if (!(lead > 0)) return null;
+    if (A.dep <= limit) return { no: true, soc: A.dep, lead };
+    // Verlauf der Etappe: Stunden, Kilometer, Akku
+    const eats = lead / 60 * HEAT / kwh * 100, h0 = val(rt.h, A.pos), e0 = val(rt.e, A.pos), a = A.off / 45, L = [[0, 0, A.dep]], put = km => L.push([a + val(rt.h, km) - h0, A.off + km - A.pos, A.dep - (val(rt.e, km) - e0 + A.off) * p.per]);
+    put(A.pos); for (let j = 0; j <= n; j++) if (rt.km[j] > A.pos && rt.km[j] < B.pos) put(rt.km[j]); put(B.pos); L.push([B.legH, B.legKm, B.arr]);
+    const cross = (c, v) => { for (let j = 1; j < L.length; j++) { const x = L[j - 1], y = L[j]; if (c > 1 ? y[2] <= v : y[0] >= v) { const f = y[c] === x[c] ? 1 : Math.max(0, Math.min(1, (v - x[c]) / (y[c] - x[c]))); return x.map((q, z) => q + (y[z] - q) * f); } } return L[L.length - 1]; };
+    const end = limit > 0 ? Math.min(B.legH, cross(2, limit + eats)[0]) : B.legH, h = Math.max(0, end - lead / 60), at = cross(0, h), got = (end - h) * 60;
+    // Unter 5 Minuten lohnt es sich nicht: Akku zu leer, oder die Etappe ist so kurz, dass er vom letzten Laden noch warm ist
+    if (got < 5) return B.legH - end > 1 / 60 ? { no: true, soc: A.dep, lead } : null;
+    return { h, km: Math.max(0, B.legKm - at[1]), soc: at[2], lead, eats, got, cut: B.legH - end > 1 / 60 };
+  }
+  // Spur einer Etappe für die Fahransicht: [Breite, Länge, gefahrene km, Stunden]. i = Stopp, p.stops.length = letzte Etappe; from, to = Koordinaten der Enden
+  function trace(rt, p, i, from, to) {
+    const A = i ? p.stops[i - 1] : { pos: 0, off: 0 }, B = p.stops[i], n = rt.km.length - 1, end = B ? B.pos : rt.km[n], km = B ? B.legKm : p.tail.km, h = B ? B.legH : p.tail.h;
+    let j = rt.km.findIndex(k => k >= A.pos), h0 = 0; if (j > 0) { const d = rt.km[j] - rt.km[j - 1]; h0 = rt.h[j - 1] + (rt.h[j] - rt.h[j - 1]) * (d > 0 ? (A.pos - rt.km[j - 1]) / d : 1); }
+    const step = Math.max(.2, (end - A.pos) / 160), out = [[...from, 0, 0]]; let next = A.pos;
+    for (let k = Math.max(0, j); k <= n && rt.km[k] <= end; k++) if (rt.km[k] >= next) { out.push([+rt.p[k][0].toFixed(4), +rt.p[k][1].toFixed(4), +(A.off + rt.km[k] - A.pos).toFixed(2), +(A.off / 45 + rt.h[k] - h0).toFixed(4)]); next = rt.km[k] + step; }
+    out.push([...to, km, h]); return out;
+  }
+  // Wo auf der Spur? Restkilometer und Abstand zur Route in km. Abseits der Route (oder ohne Spur) nur geschätzt: Luftlinie plus ein Viertel
+  function locate(tr, pt, to) {
+    const direct = dist(pt, to) * 1.25; if (!tr?.length || !tr[0][0] && !tr[0][1]) return { left: direct, off: null, rough: true };
+    const cs = Math.cos(pt[0] * RAD), total = tr[tr.length - 1][2]; let b = null;
+    for (let i = 1; i < tr.length; i++) { const a = tr[i - 1], q = tr[i], ux = (q[1] - a[1]) * cs, uy = q[0] - a[0], vx = (pt[1] - a[1]) * cs, vy = pt[0] - a[0], L = ux * ux + uy * uy, f = L ? Math.max(0, Math.min(1, (ux * vx + uy * vy) / L)) : 0, d = Math.hypot(vx - f * ux, vy - f * uy) * 111.2; if (!b || d < b.d) b = { d, km: a[2] + (q[2] - a[2]) * f }; }
+    if (b.d > 3) return { left: direct, off: b.d, rough: true }; const left = Math.max(0, total - b.km); return { left: dist(pt, to) < 3 ? Math.min(left, direct) : left, off: b.d };
+  }
+  // Stunden seit der Abfahrt, wenn noch left km fehlen (laut Plan); vor dem Start negativ
+  function hoursAt(tr, left, km, h) {
+    const done = km - left; if (done < 0) return done / 90; if (!(tr?.length > 1)) return km > 0 ? h * done / km : h;
+    const j = tr.findIndex(q => q[2] >= done); if (j < 0) return h; if (!j) return tr[0][3]; const a = tr[j - 1], q = tr[j]; return a[3] + (q[3] - a[3]) * (q[2] > a[2] ? (done - a[2]) / (q[2] - a[2]) : 1);
+  }
   // Kosten einer einzelnen Ladung, für die Vorschau am Regler
   function charge(s, car, a, d, r) {
     let h = 0, m = 0; for (let x = a; x < d; x += .5) { const n = Math.min(.5, d - x), p = power(x + n / 2, car, s.k), t = car.kwh * n / 100 / p; h += t; if (s.u === 'min') m += t * 60 * (r[p <= 60 ? 1 : p <= 100 ? 2 : 3] || r[1]); }
@@ -207,7 +246,7 @@
   const LIMIT = { FR: 130, LU: 130, BE: 120, NL: 100, AT: 130, CH: 120, LI: 120, IT: 130, ES: 120, PT: 120, DK: 130, SE: 120, NO: 110, FI: 120, PL: 140, CZ: 130, SK: 130, HU: 130, SI: 130, HR: 130, GB: 112, IE: 120, RO: 130, BG: 140, GR: 130, RS: 130, TR: 130, EE: 110, LV: 110, LT: 130 };
   // drive = { v, land: [{ km, c }] } oder null (Tempo wie in der Route)
   function energize(raw, ms, use, wx, manual, drive) {
-    const H = [0]; let lk = 0;
+    const H = [0], tp = wx ? [] : null; let lk = 0;
     const E = [0], n = raw.p.length, ele = raw.ele, st = { lo: 99, hi: -99, up: 0, head: 0, f: 0, base: 0 }; let w = 0, g = 0, z0 = ele?.[0].z;
     for (let i = 1; i < n; i++) {
       const km = raw.km[i], d = km - raw.km[i - 1], b = raw.e[i] - raw.e[i - 1]; let hr = raw.h[i] - raw.h[i - 1], vc = 0, f = manual, z = z0, sea = b <= 0 && d > 0;
@@ -220,14 +259,14 @@
         const v = q => { const a = A[q][j] + (A[q][k] - A[q][j]) * y, c = B[q][j] + (B[q][k] - B[q][j]) * y; return a + (c - a) * x; };
         const T = v('T'), dy = raw.p[i][0] - raw.p[i - 1][0], dx = (raw.p[i][1] - raw.p[i - 1][1]) * Math.cos(raw.p[i][0] * RAD), l = Math.hypot(dx, dy) || 1, head = -(v('U') * dx + v('V') * dy) / l * .7, sp = vc || Math.max(50, Math.min(130, hr ? d / hr : 90));
         const air = vc ? .6 * (vc / 120) ** 2 / speedFactor(vc) : Math.min(.62, .6 * (sp / 115) ** 2); f = tempFactor(T) * (1 + air * ((Math.max(0, sp + head) / sp) ** 2 - 1));
-        st.lo = Math.min(st.lo, T); st.hi = Math.max(st.hi, T); st.head += head * d;
+        tp[i] = T; st.lo = Math.min(st.lo, T); st.hi = Math.max(st.hi, T); st.head += head * d;
       }
       let c = sea ? 0 : (b || d) * f * speedFactor(vc); if (!sea) { st.f += f * d; st.base += d; }
       if (ele && !sea) { const dz = z - z0, k = MASS * 9.81 / 3.6e6 / (use / 100); if (dz > 0) st.up += dz; c += dz > 0 ? dz * k / UP : dz * k * DOWN; } z0 = z;
       E.push(E[i - 1] + c);
     }
     const len = raw.km[n - 1] || 1; st.f = st.base ? st.f / st.base : manual; st.head /= len; st.use = E[n - 1] * use / len;
-    return { ...raw, e: E, h: H, marks: raw.marks.map(m => ({ ...m, e: E[m.i], h: H[m.i] })), st, wx: !!wx };
+    return { ...raw, e: E, h: H, marks: raw.marks.map(m => ({ ...m, e: E[m.i], h: H[m.i] })), st, tp, wx: !!wx };
   }
   // Grobe Kette von Superchargern abseits der direkten Strecke, z. B. nur mit festem Tarif
   function chain(from, to, pool, car, o, stretch) {
@@ -267,5 +306,5 @@
       inside: (km, list) => { const r = radii(km); return list.filter(s => { const [x, b] = polar([s.a, s.o]); return x > .003 && x <= r[Math.floor(b) % SECT]; }).length; },
     };
   }
-  G.Ladekurs = { charge, speedFactor, LIMIT, samples, road, energize, tempFactor, join, chain, reach, dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
+  G.Ladekurs = { trace, locate, hoursAt, warmup, charge, speedFactor, LIMIT, samples, road, energize, tempFactor, join, chain, reach, dist, buildGraph, route, along, plan, power, rateAt, localHour, isVar, TZ, LOSS };
 })(globalThis);

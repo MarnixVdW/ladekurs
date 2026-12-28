@@ -8,6 +8,7 @@ const SRC = {
   nominatim: env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
   swiss: env.SWISS_URL || 'https://api3.geo.admin.ch',
   meteo: env.METEO_URL || 'https://api.open-meteo.com',
+  overpass: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
   rates: env.RATES_URL || 'https://api.frankfurter.dev/v1/latest',
 };
 const get = async (u, ms = 25000) => { const r = await fetch(u, { headers: globalThis.process ? { 'User-Agent': 'Ladekurs/0.2 (privater Prototyp)' } : {}, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw Object.assign(Error(r.status + ' ' + new URL(u).host), { limit: r.status === 429 ? (await r.text().catch(() => '')).match(/minutely|hourly|daily|concurrent/i)?.[0].toLowerCase() || 'unknown' : '' }); return r.json(); };
@@ -86,6 +87,24 @@ async function loadWeather(pts, from, to) {
   const d = await get(`${SRC.meteo}/v1/forecast?${many(pts)}&hourly=temperature_2m,wind_speed_10m,wind_direction_10m&start_hour=${from}&end_hour=${to}&timezone=UTC`, 12000);
   return [d].flat().map(x => { const h = x.hourly, r = Math.PI / 180; return { T: h.temperature_2m, U: h.wind_speed_10m.map((w, i) => -w * Math.sin(h.wind_direction_10m[i] * r)), V: h.wind_speed_10m.map((w, i) => -w * Math.cos(h.wind_direction_10m[i] * r)) }; });
 }
+// Andere Schnelllader (CCS) rund um Stationen, aus OpenStreetMap. Eine Anfrage für alle Punkte, keine automatische Wiederholung:
+// der Dienst ist ein Gemeinschaftsprojekt und sperrt Apps, die nach einer Absage sofort wieder fragen.
+const kw = t => { const v = String(t || '').split(';').map(x => { const n = parseFloat(x.replace(',', '.')); return !(n > 0) ? 0 : /mw/i.test(x) ? n * 1000 : /kw/i.test(x) || n < 1000 ? n : n / 1000; }); return Math.round(Math.max(0, ...v)); };
+const count = t => String(t || '').split(';').reduce((a, x) => a + (parseInt(x) || 0), 0);
+const apart = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111.2;
+async function loadNear(P) {
+  const d = await get(`${SRC.overpass}?data=${encodeURIComponent(`[out:json][timeout:20];(${P.map(p => `nwr(around:8000,${p[0]},${p[1]})["amenity"="charging_station"]["socket:type2_combo"];`).join('')});out center tags 600;`)}`, 25000);
+  if (!Array.isArray(d.elements) || d.remark && !d.elements.length) throw Error('OpenStreetMap antwortet unvollständig');
+  const all = d.elements.map(e => { const t = e.tags || {}, c = e.center || e, name = t.brand || t.operator || t.network || t.name; return { t, a: c.lat, o: c.lon, n: name, s: t['addr:street'] ? [t['addr:street'], t['addr:housenumber']].filter(Boolean).join(' ') + (t['addr:city'] ? ', ' + t['addr:city'] : '') : '', kw: kw(t['socket:type2_combo:output']) || kw(t['charging_station:output']) || kw(t.maxpower), c: count(t['socket:type2_combo']) }; })
+    .filter(x => Number.isFinite(x.a) && Number.isFinite(x.o) && x.n && t2(x.t) && !(x.kw && x.kw < 50));
+  return P.map(p => {
+    const out = [];
+    for (const { t, ...x } of all.map(x => ({ ...x, d: +apart(p, [x.a, x.o]).toFixed(2) })).filter(x => x.d <= 8).sort((a, b) => a.d - b.d)) { const y = out.find(y => y.n === x.n && apart([y.a, y.o], [x.a, x.o]) < .25); if (y) { y.kw = Math.max(y.kw, x.kw); y.c += x.c; y.s ||= x.s; } else out.push(x); }
+    // Nah und schnell zuerst; unbekannte oder kleine Leistung zählt wie ein Umweg
+    const w = x => x.d + (!x.kw ? 1.5 : x.kw < 100 ? 1 : 0); return out.sort((a, b) => w(a) - w(b)).slice(0, 12);
+  });
+}
+const t2 = t => !/tesla/i.test([t.brand, t.operator, t.network, t.name].join(' ')) && !/^(private|no|permit)$/.test(t.access || '') && !/^(private|no)$/.test(t.motorcar || '') && t['socket:type2_combo'] !== 'no';
 const point = s => { const p = (s || '').split(',').map(Number); if (p.length !== 2 || !p.every(Number.isFinite) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 180) throw Object.assign(Error('Koordinaten fehlen'), { code: 400 }); return p; };
 export const API = {
   status: () => ({ app: 'ladekurs' }),
@@ -96,6 +115,7 @@ export const API = {
   route: q => { const a = point(q.get('from')), b = point(q.get('to')); return cached('r' + a + b, 24 * HOUR, 48 * HOUR, () => loadRoute(a, b)); },
   elevation: q => { const p = q.get('pts'); return cached('ge' + p, 720 * HOUR, 9000 * HOUR, async () => (await get(`${SRC.meteo}/v1/elevation?${many(p)}`, 12000)).elevation.map(x => Number.isFinite(x) ? x : 0)); },
   weather: q => { const p = q.get('pts'), a = q.get('from'), b = q.get('to'); return cached('gw' + p + a + b, HOUR, 6 * HOUR, () => loadWeather(p, a, b)); },
+  near: q => { const s = q.get('pts') || '', P = s.split(';').map(point); if (P.length > 25) throw Object.assign(Error('zu viele Punkte'), { code: 400 }); return cached('gn' + s, 24 * HOUR, 72 * HOUR, () => loadNear(P)); },
   geocode: q => { const s = (q.get('q') || '').trim().slice(0, 140), full = q.has('full'), l = /^(de|en|fr|nl)$/.test(q.get('lang')) ? q.get('lang') : 'de'; return s.length < 3 ? { list: [] } : cached('g' + l + full + s.toLowerCase(), 24 * HOUR, 48 * HOUR, () => geocode(s, full, l)); },
   health: async () => Object.fromEntries(await Promise.all(Object.entries(CHECKS).map(async ([k, f]) => [k, await f().then(() => 'ok', e => e.message)]))),
 };
