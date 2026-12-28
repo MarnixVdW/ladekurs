@@ -20,6 +20,9 @@ It runs entirely in the browser, with no account, no ads and no build step. The 
 - Takes temperature, wind, hills and your motorway speed into account
 - Shows an animated range area on the map for any station, the start or the destination
 - Works for Teslas and other brands: enter the 10–80% charging time from the spec sheet and the charging curve is adjusted to match
+- Optional reminder to preheat the battery before a charging stop, shown large in the drive view
+- Optional location in the drive view, once or while driving, to update the remaining distance and all times. You can also type in the remaining kilometres
+- Optional list of other fast chargers near each stop, useful if your car's navigation doesn't know Superchargers
 - Saves your own vehicles with their own rate, and can learn their real consumption, if you want it to
 
 **On the road**
@@ -70,6 +73,7 @@ This only works on a `github.io` address. GitHub may run scheduled jobs late, an
 | Prices and tariff times | [Niek/tesla-superchargers](https://github.com/Niek/tesla-superchargers) |
 | Routes | [OSRM](https://project-osrm.org/) demo server |
 | Addresses | [Photon](https://photon.komoot.io/), with swisstopo and Nominatim as backup |
+| Other fast chargers | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [Overpass API](https://overpass-api.de/) |
 | Map | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors |
 | Weather | [Open-Meteo](https://open-meteo.com/) |
 | Elevation | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) ([credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)), with [OpenZenith](https://openzenith.org/) and Open-Meteo as backup |
@@ -83,7 +87,7 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 
 - There is no tracking, and the project has no server that collects data.
 - Settings, vehicles and the current trip are stored only in your browser. Elevation profiles are kept for the last 20 route sections and deleted 14 days after their last use.
-- Your location is used only when you press the button. The app asks every time and does not save it.
+- As a starting point, your location is used only when you press the button. The app asks every time and does not save it. To calculate the route, it is sent to the routing, elevation and weather services.
 - To plan a trip, the app sends the necessary details to the services above: addresses you search for, and coordinates for routes and weather. For elevation it usually loads only map tiles about 50 km wide. The map service sees which area you view.
 
 ## Good to know
@@ -92,6 +96,9 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 - The price list is an unofficial snapshot that is updated irregularly. You can correct a price yourself in the app.
 - Traffic, roadworks, tolls and idle fees are not included.
 - Charging times are based on typical charging curves. They assume a warm battery; charging in cold weather can take longer.
+- Location in the drive view is off by default and asked for again on every trip. It's compared with the route on your device, never stored and never sent. It only works while the page is visible and the phone is unlocked.
+- The preheating reminder is an estimate based on temperature, time and battery level. It only appears while the page is open, and you turn on preheating in the car yourself. The extra energy isn't included in the plan.
+- Other fast chargers come from OpenStreetMap through the public Overpass API. They're loaded only when you start the drive view or tap the button. Some stations or power ratings may be missing. If many people use your copy, set up your own Overpass server.
 
 ## Project files
 
