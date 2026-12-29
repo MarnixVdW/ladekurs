@@ -20,6 +20,10 @@ It runs entirely in the browser, with no account, no ads and no build step. The 
 - Takes temperature, wind, hills and your motorway speed into account
 - Shows an animated range area on the map for any station, the start or the destination
 - Works for Teslas and other brands: enter the 10–80% charging time from the spec sheet and the charging curve is adjusted to match
+- Stall versions (V2, V3, V4) for every station, with the number of each at mixed sites. Coloured rings and a legend on the map, and a filter such as “only V3 and V4”
+- Choose from 11 currencies. Prices in another currency are also shown converted
+- Street address for each station, and temporarily closed stations are left out of the plan
+- Optional map layer with sites under construction, approved or planned
 - Optional reminder to preheat the battery before a charging stop, shown large in the drive view
 - Optional location in the drive view, once or while driving, to update the remaining distance and all times. You can also type in the remaining kilometres
 - Optional list of other fast chargers near each stop, useful if your car's navigation doesn't know Superchargers
@@ -71,6 +75,7 @@ This only works on a `github.io` address. GitHub may run scheduled jobs late, an
 | Availability in Germany | [OCPDB, MobiData BW](https://github.com/binary-butterfly/ocpdb) |
 | Availability in Belgium | [Tesla on transportdata.be](https://transportdata.be/dataset/tesla-api) |
 | Prices and tariff times | [Niek/tesla-superchargers](https://github.com/Niek/tesla-superchargers) |
+| Stall versions, addresses, closures, upcoming sites | [supercharge.info](https://supercharge.info/), a community project. A snapshot is included and refreshed at most every 3 days |
 | Routes | [OSRM](https://project-osrm.org/) demo server |
 | Addresses | [Photon](https://photon.komoot.io/), with swisstopo and Nominatim as backup |
 | Other fast chargers | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via [Overpass API](https://overpass-api.de/) |
