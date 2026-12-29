@@ -16,23 +16,26 @@ It runs entirely in the browser, with no account, no ads and no build step. The 
 - Compares 25 departure times to find the cheapest one
 - Plans round trips, including charging at the destination
 
-**Range**
+**Stations and prices**
+- Shows stall versions (V2, V3, V4) for every station, with the number of each at mixed sites and coloured rings on the map. Tick the versions you want in the legend; this applies to the map and the plan
+- Shows the street address of each station and leaves temporarily closed stations out of the plan
+- Shows sites under construction, approved or planned as an optional map layer
+- Lists other fast chargers near each stop if you want it to, useful when your car's navigation doesn't know Superchargers
+- Offers 11 currencies. Prices in another currency are also shown converted
+
+**Range and vehicles**
 - Takes temperature, wind, hills and your motorway speed into account
 - Shows an animated range area on the map for any station, the start or the destination
 - Works for Teslas and other brands: enter the 10–80% charging time from the spec sheet and the charging curve is adjusted to match
-- Stall versions (V2, V3, V4) for every station, with the number of each at mixed sites. Coloured rings and a legend on the map, and a filter such as “only V3 and V4”
-- Choose from 11 currencies. Prices in another currency are also shown converted
-- Street address for each station, and temporarily closed stations are left out of the plan
-- Optional map layer with sites under construction, approved or planned
-- Optional reminder to preheat the battery before a charging stop, shown large in the drive view
-- Optional location in the drive view, once or while driving, to update the remaining distance and all times. You can also type in the remaining kilometres
-- Optional list of other fast chargers near each stop, useful if your car's navigation doesn't know Superchargers
-- Saves your own vehicles with their own rate, and can learn their real consumption, if you want it to
+- Saves your own vehicles with their own consumption, and can learn their real consumption, if you want it to
 
 **On the road**
 - Drive view with the next stop in large type, free stalls (where available) and a navigation button
+- Optional location in the drive view, once or while driving, to update the remaining distance and all times. You can also type in the remaining kilometres
+- Optional reminder to preheat the battery before a charging stop, shown large in the drive view
 - Plan B: suggests other stations when the next one is full, with the difference in cost and time
 - Sends the route to Google Maps by link or QR code
+- On a phone, a floating menu bar jumps between map, planning, driving view and stations. In landscape, the map stays beside the charging plan while you scroll, and you can drag the divider to change its width
 - Can be installed on a phone's home screen and still does basic planning offline
 
 ## Try it
@@ -54,7 +57,7 @@ Then open <http://localhost:8000>. Opening `index.html` by double-clicking does 
 | Country | Free stalls | Notes |
 | --- | --- | --- |
 | Germany | Yes | Usually recent, but the source has been hours behind at times |
-| Belgium | Experimental | Needs the setup below; not yet confirmed with real data |
+| Belgium | Yes, after setup | See below. New since December 2026, when the source covered 26 sites |
 | Elsewhere | No | Each stop links to Google Maps instead |
 
 If the data is more than 30 minutes old, the app says so and leaves it out of the plan.
@@ -117,6 +120,8 @@ These are free services with fair-use limits, and Open-Meteo is free for non-com
 | `sources.js` | Fetches data from the services above |
 | `belgien.mjs` | Fetches Belgian availability in the GitHub Action |
 | `sw.js` | Offline support |
+| `qrcode.js`, `leaflet/` | Included libraries |
+| `app.webmanifest`, `icon.png` | Name and icon for the home screen |
 | `data/` | Built-in stations, towns and road network |
 
 The app is plain JavaScript. It includes [Leaflet](https://leafletjs.com/) (BSD-2-Clause) for the map and [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) for QR codes.
