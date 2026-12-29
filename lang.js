@@ -464,7 +464,6 @@
     ["Legende schließen","Close legend","Fermer la légende","Legenda sluiten"],
     ["Kreis: fester Tarif","Circle: fixed price","Cercle : tarif fixe","Cirkel: vaste prijs"],
     ["Raute: variabler Tarif","Diamond: varies by time of day","Losange : tarif selon l'heure","Ruit: prijs per tijdstip"],
-    ["Der Ring zeigt die Version der Säulen.","The ring shows the stall version.","L'anneau indique la version des bornes.","De ring toont de versie van de laadpalen."],
     ["250 bis 500 kW","250 to 500 kW","250 à 500 kW","250 tot 500 kW"],
     ["mehrere Farben","several colours","plusieurs couleurs","meerdere kleuren"],
     ["Vorübergehend geschlossen.","Temporarily closed.","Fermé temporairement.","Tijdelijk gesloten."],
@@ -479,18 +478,20 @@
     ["Geschlossen","Closed","Fermé","Gesloten"],
     ["grau","grey","gris","grijs"],
     ["vorübergehend geschlossen","temporarily closed","fermé temporairement","tijdelijk gesloten"],
-    ["Der Filter „Säulen-Version“ ist an, das lässt weniger Stationen übrig.","The “Stall version” filter is on, which leaves fewer stations.","Le filtre « Version des bornes » est actif, il reste donc moins de stations.","Het filter “Versie laadpaal” staat aan, daardoor blijven er minder stations over."],
     ["Gerade nicht erreichbar.","Not available right now.","Indisponible pour le moment.","Nu niet bereikbaar."],
-    ["Säulen-Version","Stall version","Version des bornes","Versie laadpaal"],
-    ["alle","all","toutes","alle"],
-    ["nur V3 und V4","only V3 and V4","V3 et V4 seulement","alleen V3 en V4"],
-    ["nur V4","only V4","V4 seulement","alleen V4"],
     ["Neue Standorte zeigen","Show upcoming sites","Afficher les futurs sites","Nieuwe locaties tonen"],
     ["variabler Tarif","varies by time of day","tarif selon l'heure","prijs per tijdstip"],
     ["nicht live","not live","pas en direct","niet live"],
     ["{0} von {1} frei vor {2}","{0} of {1} free {2} ago","{0} libres sur {1} il y a {2}","{0} van {1} vrij {2} geleden"],
     ["{0} im Bau","{0} under construction","{0} en construction","{0} in aanbouw"],
-    ["{0} geplant","{0} planned","{0} prévus","{0} gepland"]
+    ["{0} geplant","{0} planned","{0} prévus","{0} gepland"],
+    ["Modell","Model","Modèle","Model"],
+    ["In der Legende sind nicht alle Säulen ausgewählt, das lässt weniger Stationen übrig.","Not all stall versions are selected in the legend, which leaves fewer stations.","Toutes les versions de bornes ne sont pas cochées dans la légende, il reste donc moins de stations.","In de legenda zijn niet alle laadpalen geselecteerd, daardoor blijven er minder stations over."],
+    ["Welche Säulen sollen dabei sein?","Which stalls should be included?","Quelles bornes inclure ?","Welke laadpalen wil je meenemen?"],
+    ["Abschnitte","Sections","Sections","Onderdelen"],
+    ["Planung","Plan","Itinéraire","Planning"],
+    ["{0} km mit {1}","{0} km with {1}","{0} km avec {1}","{0} km met {1}"],
+    ["Breite der Karte, ziehen oder Pfeiltasten","Map width, drag or use the arrow keys","Largeur de la carte, faites glisser ou utilisez les flèches","Breedte van de kaart, sleep of gebruik de pijltjestoetsen"]
   ];
   G.LANG = Object.fromEntries(["en","fr","nl"].map((l, i) => [l, new Map(ROWS.map(r => [r[0], r[i + 1]]))]));
 })(globalThis);

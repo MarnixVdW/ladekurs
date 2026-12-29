@@ -91,7 +91,12 @@ const trip2 = () => { $('back').hidden = !round(); }; trip2();
 window.claude?.hot?.snapshot?.(() => ({ s: state(), dep: $('dep').value, rdep: $('rdep').value }));
 window.claude?.hot?.ready?.(d => { if (d?.s) { put(d.s); $('dep').value = d.dep; depOwn = true; if (d.rdep) $('rdep').value = d.rdep; trip2(); range(); if (graph) calc(); } });
 const num = f => { const e = $(f), v = parseFloat(e.value); return Number.isFinite(v) ? Math.max(+e.min || 0, Math.min(+e.max || 1e9, v)) : +DEF[f]; };
-function range() {
+// Fahrzeug-Abschnitt: zugeklappt stehen Modell und Werte in der Überschrift
+const vehLine = () => { $('veh-m').textContent = $('veh').open ? '' : (t => `${t}${/kWh/.test(t) ? '' : `, ${+num('kwh').toFixed(1)} kWh`}, ${num('use').toLocaleString(LOC[lang])} kWh/100 km`.replace(/(\d)\.(\d+) kWh,/, (m, a, b) => (lang === 'en' ? m : `${a},${b} kWh,`)))($('car').selectedOptions[0]?.text || ''); };
+try { $('veh').open = localStorage.getItem('ladekurs-fahrzeug') !== 'zu'; } catch {}
+$('veh').addEventListener('toggle', () => { try { localStorage.setItem('ladekurs-fahrzeug', $('veh').open ? 'auf' : 'zu'); } catch {} vehLine(); });
+$('form').addEventListener('invalid', e => { const d = e.target.closest('details'); if (d) d.open = true; }, true);
+function range() { vehLine();
   const v = +$('speed').value, km = v => num('kwh') * (s - r) / (num('use') * tempF() * K.speedFactor(v)), use = num('use') * tempF() * K.speedFactor(v), r = num('reserve'), s = num('soc');
   $('rg').textContent = nf(Math.max(0, num('kwh') * (s - r) / use)) + ' km';
   $('rgt').textContent = tx`mit ${pc(s)} bis zur Reserve von ${pc(r)}. Voll geladen bis leer: ${nf(num('kwh') / use * 100)} km.` + (v ? ' ' + tx`Mit ${v - 20} km/h statt ${v} wären es ${nf(Math.max(0, km(v - 20)))} km.` : '');
@@ -189,7 +194,7 @@ function setOwn(id, p) { if (p > 0) own[id] = p; else delete own[id]; try { loca
 /* ---------- Karte ---------- */
 const css = v => { const p = document.createElement('i'); p.style.color = `var(${v})`; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
 const map = L.map('map', { preferCanvas: true, zoomControl: false, minZoom: 4, maxZoom: 17, maxBounds: [[30, -28], [73, 50]] }).setView([50.6, 10.4], 6);
-L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 14], autoPanPaddingBottomRight: [58, 14] }); const popW = () => Math.min(300, $('map').clientWidth - 96), popH = () => Math.max(170, $('map').clientHeight - (innerWidth < 700 ? 40 : 60));
+for (const [k, a, b] of [['autoPanPaddingTopLeft', 4, 10], ['autoPanPaddingBottomRight', 4, 58]]) Object.defineProperty(L.Popup.prototype.options, k, { get: () => [$('map').clientWidth < 390 ? a : b, $('map').clientWidth < 390 ? 6 : 14], set() {}, enumerable: true, configurable: true }); const popW = () => Math.min(300, $('map').clientWidth - ($('map').clientWidth < 390 ? 26 : 96)), popH = () => Math.max(170, $('map').clientHeight - (innerWidth < 700 || $('map').clientHeight < 460 ? 40 : 60));
 map.on('popupopen', e => e.popup.getElement()?.querySelector('.leaflet-popup-close-button')?.setAttribute('aria-label', tx`Schließen`));
 for (const k of ['maxWidth', 'maxHeight']) Object.defineProperty(L.Popup.prototype.options, k, { get: k === 'maxWidth' ? popW : popH, set() {}, enumerable: true, configurable: true });
 map.on('popupopen popupclose', e => document.querySelector('.map').classList.toggle('popen', e.type === 'popupopen'));
@@ -207,8 +212,8 @@ const GEN = { 2: '#8f1414', 3: '#ffffff', 4: '#00d68a' }, LINE = '#0b0d10', SHUT
 // Filter „Säulen-Version“: gemischte Standorte zählen, wenn eine passende Säule dabei ist. usable = darf automatisch eingeplant werden
 const genOk = s => { const v = $('gen').value; return !v || gens(s).some(g => v.includes(g)); }, usable = s => !s.shut && genOk(s);
 const genText = s => { const g = gens(s); return !g.length ? tx`Version unbekannt` : g.length === 1 ? 'V' + g[0] : g.map(v => `${nf(s.g[v - 2])} × V${v}`).join(', '); };
-const ringBg = g => !g.length ? 'var(--bg)' : `conic-gradient(${g.map((v, i) => `${GEN[v]} ${i / g.length * 360}deg ${(i + 1) / g.length * 360}deg`).join(',')})`;
-const ringIcon = g => `<span class="rg" style="background:${ringBg(g)}"></span>`, genLine = s => `${ringIcon(gens(s))}<b>${genText(s)}</b>`;
+const ringBg = g => `conic-gradient(${g.map((v, i) => `${GEN[v]} ${i / g.length * 360}deg ${(i + 1) / g.length * 360}deg`).join(',')})`;
+const ringIcon = g => `<span class="rg" style="background:${ringBg(g)}"></span>`, genLine = s => `${gens(s).length ? ringIcon(gens(s)) : ''}<b>${genText(s)}</b>`;
 const adr = s => s.adr ? `<p class="ad">${esc(s.adr)}</p>` : '', shutBox = s => s.shut ? `<p class="warn">${tx`Vorübergehend geschlossen.`} ${tx`Ladekurs plant diese Station nicht von selbst ein.`}</p>` : '';
 const ringW = r => r < 4 ? 1.5 : r < 6 ? 2.2 : r < 8 ? 3 : 3.6;
 const Pin = L.CircleMarker.extend({ _updatePath() {
@@ -246,15 +251,22 @@ const soonPop = x => { const g = [2, 3, 4].filter((_, i) => x[5 + i]); return `<
 $('k-new').onchange = () => { try { localStorage.setItem('ladekurs-neu', $('k-new').checked ? '1' : ''); } catch {} drawSoon(); };
 try { $('k-new').checked = !!localStorage.getItem('ladekurs-neu'); } catch {}
 // Legende: Knopf auf der Karte, bleibt so wie zuletzt eingestellt
-const Leg = L.Control.extend({ options: { position: 'topright' }, onAdd() { const b = L.DomUtil.create('button', 'lgb'); b.id = 'lg-b'; b.type = 'button'; b.setAttribute('aria-controls', 'lg'); b.innerHTML = `<i>${[2, 3, 4].map(v => ringIcon([v])).join('')}</i>${tx`Legende`}`; L.DomEvent.disableClickPropagation(b); b.onclick = () => legend($('lg').hidden, true); return b; } });
+const Leg = L.Control.extend({ options: { position: 'topright' }, onAdd() { const b = L.DomUtil.create('button', 'lgb'); b.id = 'lg-b'; b.type = 'button'; b.setAttribute('aria-controls', 'lg'); b.innerHTML = `<i>${[2, 3, 4].map(v => ringIcon([v])).join('')}</i><span id="lg-n">${tx`Legende`}</span>`; L.DomEvent.disableClickPropagation(b); b.onclick = () => legend($('lg').hidden, true); return b; } });
 map.addControl(new Leg());
 function legend(on, keep) { $('lg').hidden = !on; $('lg-b').setAttribute('aria-expanded', !!on); if (keep) try { localStorage.setItem('ladekurs-legende', on ? '1' : ''); } catch {} }
 $('lg-x').onclick = () => { legend(false, true); $('lg-b').focus(); };
 { let on = ''; try { on = localStorage.getItem('ladekurs-legende'); } catch {} legend(!!on); }
+// Auswahl der Versionen: gilt für Karte und Planung, mindestens eine bleibt an. Der Knopf zeigt, wenn etwas ausgeblendet ist
+function genBtn() { const v = $('gen').value; $('lg-n').textContent = v ? [...v].map(x => 'V' + x).join(', ') : tx`Legende`; $('lg-b').classList.toggle('flt', !!v); }
+$('lg-l').addEventListener('change', e => {
+  if (!e.target.dataset.gen) return; const b = [...$('lg-l').querySelectorAll('[data-gen]')], on = b.filter(x => x.checked).map(x => x.dataset.gen).join('');
+  if (!on) { e.target.checked = true; return; } $('gen').value = on === '234' ? '' : on; genBtn(); $('gen').dispatchEvent(new Event('change', { bubbles: true }));
+});
 function drawLegend() {
   const n = [0, 0, 0, 0, 0]; let z = 0; for (const s of sites) { if (s.shut) z++; const g = gens(s); n[!g.length ? 4 : g.length > 1 ? 3 : g[0] - 2]++; }
-  const li = (icon, name, more, k) => `<li>${icon}<span><b>${name}</b><small>${more}</small></span><span>${nf(k)}</span></li>`;
-  $('lg-l').innerHTML = li(ringIcon([2]), 'V2', tx`bis ${150} kW`, n[0]) + li(ringIcon([3]), 'V3', tx`bis ${250} kW`, n[1]) + li(ringIcon([4]), 'V4', tx`250 bis 500 kW`, n[2]) + li(ringIcon([3, 4]), tx`Gemischt`, tx`mehrere Farben`, n[3]) + (n[4] ? li(ringIcon([]), tx`Unbekannt`, tx`ohne Ring`, n[4]) : '') + (z ? li('<span class="rg zu"></span>', tx`Geschlossen`, tx`grau`, z) : '');
+  const row = (icon, name, more, k, box = '') => { const t = box ? 'label' : 'div'; return `<li><${t}>${box}${icon}<span><b>${name}</b> <i>${nf(k)}</i><small>${more}</small></span></${t}></li>`; }, on = $('gen').value || '234', pick = v => `<input type="checkbox" data-gen="${v}" ${on.includes(v) ? 'checked' : ''}>`;
+  $('lg-l').innerHTML = row(ringIcon([2]), 'V2', tx`bis ${150} kW`, n[0], pick(2)) + row(ringIcon([3]), 'V3', tx`bis ${250} kW`, n[1], pick(3)) + row(ringIcon([4]), 'V4', tx`250 bis 500 kW`, n[2], pick(4)) + row(ringIcon([3, 4]), tx`Gemischt`, tx`mehrere Farben`, n[3]) + (n[4] ? row('<span class="rg no"></span>', tx`Unbekannt`, tx`ohne Ring`, n[4]) : '') + (z ? row('<span class="rg zu"></span>', tx`Geschlossen`, tx`grau`, z) : '');
+  genBtn();
   $('k-new').disabled = !soon.length; $('new-m').innerHTML = soon.length ? `<span>${soonIcon(1)}${tx`${nf(soon.filter(x => x[3] === 1).length)} im Bau`}</span><span>${soonIcon(2)}${tx`${nf(soon.filter(x => x[3] > 1).length)} geplant`}</span>` : server ? tx`Wird geladen …` : offline ? tx`Dafür brauchst du eine Internetverbindung.` : tx`In der Demo nicht verfügbar, nur in der Online-Version.`;
 }
 
@@ -488,7 +500,7 @@ function draw(fit) {
   L.polyline(rt.p, { color: '#fff', weight: 9, opacity: .9, interactive: false }).addTo(trip); L.polyline(rt.p, { color: '#e6261f', weight: 5.5, interactive: false }).addTo(trip);
   for (const [q, w] of [[rt.p[0], 'from'], [rt.p[rt.p.length - 1], 'to']]) L.marker(q, { zIndexOffset: 900, title: last[w].n, icon: L.divIcon({ className: 'endp', html: '<i class="end"></i>', iconSize: [36, 36] }) }).bindPopup(() => `<div class="pop"><b>${esc(last[w].n)}</b><p>${w === 'from' ? tx`Start` : tx`Ziel`}${last.p.ok ? `: ${tx`${pc(w === 'from' ? last.o.start : last.p.soc)} Akku`}` : ''}</p><div class="pb"><button type="button" data-range="${w}">${tx`Reichweite`}</button></div></div>`).addTo(trip);
   if (p.ok) p.stops.forEach((s, i) => L.marker([s.s.a, s.s.o], { zIndexOffset: 1000, title: title(s.s), icon: L.divIcon({ className: 'num', html: i + 1, iconSize: [30, 30] }) }).bindPopup(() => popup(s.s)).addTo(trip));
-  if (fit) map.fitBounds(L.latLngBounds(list.flatMap(v => v.rt.p)), { padding: [34, 34], paddingBottomRight: [34, 70] });
+  if (fit) { views.top = views.side = null; fitTrip(); }
 }
 function choose(key) { const v = last.list.find(v => v.key === key); if (!v) return; side[dir].variant = key; if (side[dir].charge.size || side[dir].arrive != null || round() && dir === 'out') return calc(true); Object.assign(last, { key, rt: v.rt, p: v.p, wide: v.wide, again: v.again }); show(true); }
 // Leiste: Varianten bei „nur fester Tarif“
@@ -552,7 +564,7 @@ function missing(rt) {
 const ln = (u, n) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`;
 function render() {
   if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => cash(e * fx[cu], cu), when = h => new Date(+dep + h * 36e5);
-  if (!p.ok) { res.innerHTML = `${tabs()}<h2>${tx`Mit diesen Werten nicht erreichbar`}</h2><p>${tx`Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.`}${$('gen').value ? ' ' + tx`Der Filter „Säulen-Version“ ist an, das lässt weniger Stationen übrig.` : ''}</p><p class="warn">${pins.size || skip.size ? tx`Nimm unten eine deiner Änderungen zurück, starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.` : tx`Starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.`}</p>${changes()}`; return; }
+  if (!p.ok) { res.innerHTML = `${tabs()}<h2>${tx`Mit diesen Werten nicht erreichbar`}</h2><p>${tx`Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.`}${$('gen').value ? ' ' + tx`In der Legende sind nicht alle Säulen ausgewählt, das lässt weniger Stationen übrig.` : ''}</p><p class="warn">${pins.size || skip.size ? tx`Nimm unten eine deiner Änderungen zurück, starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.` : tx`Starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.`}</p>${changes()}`; return; }
   const ch = p.stops.reduce((a, s) => a + s.min + s.wait, 0), homeE = Math.max(0, o.start - p.soc) / 100 * car.kwh / .9 * num('home') / fx[cu], tot = p.eur + homeE;
   const day = d => d.toDateString() === dep.toDateString() ? '' : d.toLocaleDateString(LOC[lang], { weekday: 'short' }) + ' ';
   const drive = (km, h) => `<li class="d">${tx`${nf(km)} km, ${dur(h)} Fahrt`}</li>`;
@@ -769,6 +781,41 @@ function chart() {
   let hill = ''; if (rt.ele) { const top = Math.max(600, ...rt.ele.map(q => q.z)); hill = `<path d="M${x(0)},96${rt.ele.map(q => `L${x(q.km)},${96 - Math.max(0, q.z) / top * 80}`).join('')}L${x(len)},96Z" fill="var(--line)" opacity=".75"/>`; }
   s.innerHTML = hill + [0, 50, 100].map(v => `<line x1="34" x2="${W - 6}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="28" y="${y(v) + 4}" text-anchor="end">${v}</text>`).join('') + `<path d="${d}" fill="none" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>${dots}<text x="34" y="116">${rt.ele ? tx`Akku in %, grau: Höhe bis ${nf(Math.max(...rt.ele.map(q => q.z)))} m` : tx`Akku in %`}</text><text x="${W - 6}" y="116" text-anchor="end">${nf(len)} km</text>`;
 }
+/* ---------- Querformat und Tablet: Karte in den freien Platz unter dem Formular ---------- */
+// Ist das Formular vorbeigescrollt, zieht die Karte links ein und bleibt dort stehen; oben hält ein Platzhalter ihren Platz frei. Jeder Ort merkt sich seinen Ausschnitt
+const views = { top: null, side: null }; let docked = false, hold = null;
+function fitTrip() { const l = last?.list; if (l?.length) map.fitBounds(L.latLngBounds(l.flatMap(v => v.rt.p)), docked ? { padding: [20, 20], paddingBottomRight: [20, 60], animate: false } : { padding: [34, 34], paddingBottomRight: [34, 70] }); }
+function dock(on) {
+  if (on === docked) return; const box = document.querySelector('.map'), from = on ? 'top' : 'side', to = on ? 'side' : 'top'; map.closePopup(); views[from] = { c: map.getCenter(), z: map.getZoom() };
+  if (on) { hold = document.createElement('div'); hold.className = 'hold'; hold.style.height = box.offsetHeight + 'px'; box.replaceWith(hold); $('dock').append(box); } else { hold.replaceWith(box); hold = null; }
+  docked = on; box.classList.toggle('docked', on); map.invalidateSize({ pan: false, animate: false }); const v = views[to]; if (v) map.setView(v.c, v.z, { animate: false }); else fitTrip();
+}
+function dockCheck() { const w = innerWidth, s = $('side').getBoundingClientRect(), y = s.top; dock(w >= 700 && w < 1180 && s.height > 240 && (docked ? y < innerHeight : y < innerHeight - 60)); }
+// Griff zwischen Karte und Stationen: Breite als Anteil des Bildschirms merken; die Liste bleibt beim Ziehen an ihrer Stelle
+{
+  const app = document.querySelector('.app'), g = $('wid'), lim = w => Math.round(Math.max(338, Math.min(innerWidth - 300, w))); let now = 338, from = null, tap = 0;
+  const mark = () => g.setAttribute('aria-valuenow', Math.round(now / innerWidth * 100)), read = () => { let f = 0; try { f = +localStorage.getItem('ladekurs-breite'); } catch {} return f > 0 && f < 1 ? f : 0; };
+  const set = (w, keep) => {
+    const R = $('res').getBoundingClientRect(), hit = docked ? from?.el || [60, 90, 130, 180].map(y => document.elementFromPoint(R.left + R.width * .4, y)).find(e => e && e !== $('res') && $('res').contains(e) && e.offsetHeight < 160) : null, el = hit?.isConnected ? hit : null, y = el?.getBoundingClientRect().top; now = lim(w); app.style.setProperty('--sw', now + 'px'); mark();
+    if (el) { const d = el.getBoundingClientRect().top - y; if (Math.abs(d) > .5) scrollBy({ top: d, behavior: 'instant' }); } if (keep) try { localStorage.setItem('ladekurs-breite', (now / innerWidth).toFixed(3)); } catch {}
+  };
+  const fresh = () => { const f = read(); if (f && innerWidth >= 700 && innerWidth < 1180) set(f * innerWidth); else { now = 338; app.style.removeProperty('--sw'); mark(); } };
+  g.setAttribute('aria-valuemin', 0); g.setAttribute('aria-valuemax', 100);
+  g.addEventListener('pointerdown', e => { if (e.button) return; g.setPointerCapture(e.pointerId); from = { x: e.clientX, w: now, moved: false }; g.classList.add('on'); });
+  g.addEventListener('pointermove', e => { if (!from) return; const d = e.clientX - from.x; if (Math.abs(d) > 4) from.moved = true; if (from.moved) { set(from.w + d); } });
+  const end = () => { if (!from) return; g.classList.remove('on'); if (from.moved) { set(now, true); if (docked && wv.s) waveSet(true); } else if (Date.now() - tap < 400) { set(now > 345 ? 338 : innerWidth / 2, true); tap = 0; } else tap = Date.now(); from = null; };
+  g.addEventListener('pointerup', end); g.addEventListener('pointercancel', end);
+  g.addEventListener('keydown', e => { const d = { ArrowLeft: -30, ArrowRight: 30 }[e.key]; if (d) { e.preventDefault(); set(now + d, true); } });
+  let wide = innerWidth; addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; fresh(); } }); fresh();
+}
+/* ---------- Hochformat: Menüleiste unten ---------- */
+const tripBtn = () => $('res').querySelector('[data-resume]') || $('res').querySelector('[data-drive]');
+const spot = { map: () => document.querySelector('.map'), plan: () => $('form'), stops: () => $('res').querySelector('.chg') || $('res') };
+$('nav').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const k = b.dataset.nav; if (k === 'drive') { const t = tripBtn(); if (t) t.click(); return; } document.activeElement?.blur?.(); scrollTo({ top: k === 'map' ? 0 : spot[k]().getBoundingClientRect().top + scrollY - 6, behavior: still.matches ? 'auto' : 'smooth' }); });
+function navMark() { if (innerWidth >= 700) return; const was = $('nav').querySelector('[aria-current]')?.dataset.nav, y = innerHeight * .4, keep = k => y + (was === k ? 24 : 0), end = innerHeight + scrollY >= document.documentElement.scrollHeight - 4, on = end || spot.stops().getBoundingClientRect().top < keep('stops') ? 'stops' : scrollY > (was === 'plan' ? 36 : 60) && spot.plan().getBoundingClientRect().top < keep('plan') ? 'plan' : 'map'; $('nav').style.setProperty('--i', { map: 0, plan: 1, stops: 3 }[on]); for (const b of $('nav').querySelectorAll('button')) { if (b.dataset.nav === 'drive') b.disabled = !tripBtn(); else if (b.dataset.nav === on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); } }
+// Liquid Glass: beim Runterscrollen wird die Leiste kleiner, beim Hochscrollen wieder groß
+let lastY = 0; function navSize() { const y = Math.max(0, scrollY), d = y - lastY; if (y < 60) $('nav').classList.remove('mini'); else if (Math.abs(d) < 14) return; else $('nav').classList.toggle('mini', d > 0); lastY = y; }
+{ let q = 0; const run = () => { q = 0; dockCheck(); navMark(); navSize(); }, go = () => { q ||= requestAnimationFrame(run); }; addEventListener('scroll', go, { passive: true }); addEventListener('resize', go); new ResizeObserver(go).observe($('res')); new ResizeObserver(go).observe($('form')); new MutationObserver(go).observe($('res'), { childList: true }); }
 /* ---------- Kartengröße am Handy: Griff unter der Karte ziehen ---------- */
 {
   const box = document.querySelector('.map'), g = $('grip'), top = () => Math.max(260, innerHeight - 84), set = (h, keep) => { h = Math.round(Math.max(180, Math.min(top(), h))); box.style.setProperty('--mh', h + 'px'); g.setAttribute('aria-valuenow', Math.round(h / innerHeight * 100)); if (keep) try { localStorage.setItem('ladekurs-karte', (h / innerHeight).toFixed(3)); } catch {} };
@@ -783,7 +830,7 @@ function chart() {
 }
 new ResizeObserver(chart).observe($('res')); new ResizeObserver(() => map.invalidateSize()).observe($('map'));
 function act(b) {
-  const d = b.dataset, near = () => { if (innerWidth < 1180) $('map').scrollIntoView({ behavior: 'smooth' }); };
+  const d = b.dataset, near = () => { if (innerWidth < 1180 && !docked) $('map').scrollIntoView({ behavior: 'smooth' }); };
   if ('edit' in d) { const f = b.closest('.st').querySelector('.own'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus(); }
   else if ('meteo' in d) { b.disabled = true; b.textContent = tx`Wird geladen …`; legs.clear(); reMeteo(); }
   else if ('range' in d) { map.closePopup(); wave(endOf(d.range)); near(); }
@@ -829,12 +876,12 @@ function wave(s) {
   wv.s = s; wv.own = false; wv.r = K.reach(graph, [s.a, s.o], 100 / perKm()); wv.max = 100 / perKm(); wv.cur = 0; wv.t0 = performance.now();
   const q = stopOf(); $('w-soc').value = Math.round(q ? q.dep : num('max')); $('w').hidden = false; map.invalidateSize(); wAll.addTo(map); waveSet(true); cancelAnimationFrame(wv.raf); waveStep(performance.now());
 }
-function waveFit(km) { map.fitBounds(L.latLngBounds(wv.r.shape(km)), { padding: [16, 16], paddingTopLeft: innerWidth < 700 ? [16, 16] : [16, 110] }); }
+function waveFit(km) { map.fitBounds(L.latLngBounds(wv.r.shape(km)), { padding: [16, 16], paddingTopLeft: innerWidth < 700 || docked ? [12, 12] : $('map').clientHeight < 460 ? [354, 16] : [16, 110], paddingBottomRight: docked ? [12, $('w').offsetHeight + 36] : [16, 16] }); }
 function waveSet(fit) {
   const s = wv.s; if (!s) return; const soc = +$('w-soc').value, q = stopOf(), res = num('reserve'), full = soc / perKm(), low = soc <= res; wv.to = (low ? soc : soc - res) / perKm();
   for (const l of [wFill, ...wPulse]) l.setStyle({ color: low ? '#e6261f' : '#00a05a' }); $('w-n').classList.toggle('low', low);
   const n = wv.r.inside(wv.to, sites.filter(usable)), near = one(n) ? tx`${n} Supercharger in Reichweite.` : tx`Supercharger in Reichweite: ${nf(n)}.`;
-  $('w-t').textContent = s.end ? s.n : title(s); $('w-n').textContent = nf(wv.to) + ' km'; $('w-d').textContent = low ? tx`mit ${pc(soc)}, dann ist der Akku ganz leer. Deine Reserve von ${pc(res)} ist hier schon erreicht.` + ' ' + near : tx`mit ${pc(soc)} bis ${pc(res)} Reserve. Gestrichelt: bis der Akku leer ist (${nf(full)} km).` + ' ' + near;
+  $('w-t').textContent = s.end ? s.n : title(s); $('w-n').textContent = nf(wv.to) + ' km'; $('w-k').textContent = tx`${nf(wv.to)} km mit ${pc(soc)}`; $('w-k').classList.toggle('low', low); $('w-d').textContent = low ? tx`mit ${pc(soc)}, dann ist der Akku ganz leer. Deine Reserve von ${pc(res)} ist hier schon erreicht.` + ' ' + near : tx`mit ${pc(soc)} bis ${pc(res)} Reserve. Gestrichelt: bis der Akku leer ist (${nf(full)} km).` + ' ' + near;
   const set = !q ? [] : s.end === 'from' ? [[tx`Geplant`, q.dep], [tx`Voll`, 100]] : s.end ? [[tx`Ankunft`, q.dep], [tx`Halb voll`, 50], [tx`Fast voll`, 80]] : [[tx`Ankunft`, q.arr], [tx`Geladen`, q.dep]];
   $('w-b').innerHTML = set.filter((x, i) => !i || !s.end || x[1] !== Math.round(set[0][1])).map(([t, v]) => `<button type="button" data-soc="${Math.round(v)}" aria-pressed="${Math.round(v) === soc}">${t} ${pc(v)}</button>`).join('');
   $('w-p').innerHTML = !q || !s.end ? '' : s.end === 'from' ? (soc !== Math.round(q.dep) && (dir === 'out' || soc > q.dep) ? `<button type="button" data-wstart>${tx`Mit ${pc(soc)} losfahren`}</button>` : '')
@@ -927,7 +974,7 @@ async function versions() {
 (async () => {
   try {
     try { server = (await get('api/status')).app === 'ladekurs'; } catch {}
-    if (!server) try { const m = await import('./sources.js?v=18'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
+    if (!server) try { const m = await import('./sources.js?v=19'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
     const box = p => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
     const [c, t, r, land, lakes] = await Promise.all([prices(), get('data/cities.json'), get('data/roads.json'), server ? [] : get('data/land.json'), server ? [] : get('data/lakes.json')]);
     sites = c; cities = t.map(x => ({ n: x[0], c: x[1], a: x[2], o: x[3], k: [norm(x[0]), norm2(x[0])] }));
