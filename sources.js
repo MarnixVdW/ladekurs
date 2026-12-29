@@ -8,6 +8,7 @@ const SRC = {
   nominatim: env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org',
   swiss: env.SWISS_URL || 'https://api3.geo.admin.ch',
   meteo: env.METEO_URL || 'https://api.open-meteo.com',
+  versions: env.VERSIONS_URL || 'https://supercharge.info/service/supercharge/allSites',
   overpass: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
   rates: env.RATES_URL || 'https://api.frankfurter.dev/v1/latest',
 };
@@ -56,6 +57,16 @@ async function loadPrices() {
   const d = Object.values(await get(SRC.prices, 60000)); if (d.length < 500) throw Error('Preisliste unvollständig');
   let day = ''; const sites = d.filter(s => s.prices?.member && s.prices?.user).map(s => { if (s.updatedAt > day) day = s.updatedAt; return { id: s.locationGUID, t: s.trtId, n: s.name, c: s.countryCode, a: s.location.latitude, o: s.location.longitude, k: s.power, s: s.stalls, cur: s.prices.member.currency, u: s.prices.member.metric, m: bands(s.prices.member), x: bands(s.prices.user) }; });
   return { stand: new Date(day).toLocaleDateString('de-DE'), sites };
+}
+// Standortdaten aus supercharge.info (Gemeinschaftsprojekt, großer Datensatz), nur die Region:
+// s = offen: [Breite, Länge, V2, V3, V4, Säulen, Adresse, 1 = vorübergehend geschlossen], n = kommend: [Breite, Länge, Name, 1 Bau / 2 genehmigt / 3 geplant, Säulen, V2, V3, V4, Adresse, Tage im Status, 1 = für alle Marken]
+async function loadVersions() {
+  const d = await get(SRC.versions, 60000); if (!Array.isArray(d) || d.length < 3000) throw Error('Standortliste unvollständig');
+  const near = d.filter(x => x.gps?.latitude > 27 && x.gps.latitude < 73 && x.gps.longitude > -28 && x.gps.longitude < 50), n3 = x => [x.stalls?.v2 || 0, x.stalls?.v3 || 0, x.stalls?.v4 || 0], txt = (x, n) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const adr = x => { const a = x.address || {}; return [txt(a.street, 90), txt([a.zip, a.city].filter(Boolean).join(' '), 70)].filter(Boolean).join(', '); }, NEW = { CONSTRUCTION: 1, PERMIT: 2, PLAN: 3 };
+  const s = near.filter(x => ['OPEN', 'EXPANDING', 'CLOSED_TEMP'].includes(x.status)).map(x => [x.gps.latitude, x.gps.longitude, ...n3(x), x.stallCount || 0, adr(x), x.status === 'CLOSED_TEMP' ? 1 : 0]);
+  if (s.filter(x => x[2] + x[3] + x[4]).length < 800) throw Error('Standortliste unvollständig');
+  return { stand: new Date().toISOString().slice(0, 10), s, n: near.filter(x => NEW[x.status]).map(x => [x.gps.latitude, x.gps.longitude, txt(x.name, 90), NEW[x.status], x.stallCount || 0, ...n3(x), adr(x), x.statusDays || 0, x.otherEVs ? 1 : 0]) };
 }
 async function loadRoute(a, b) {
   const d = await get(`${SRC.osrm}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson&annotations=distance,duration`);
@@ -111,6 +122,7 @@ export const API = {
   live: () => cached('live', 90e3, 15 * MIN, loadLive),
   belgium: () => cached('belgium', 3 * MIN, HOUR, loadBE),
   chargers: () => cached('prices', 6 * HOUR, 72 * HOUR, loadPrices),
+  versions: () => cached('versions', 72 * HOUR, 9000 * HOUR, loadVersions),
   rates: () => cached('rates', 12 * HOUR, 240 * HOUR, async () => ({ EUR: 1, ...(await get(SRC.rates)).rates })),
   route: q => { const a = point(q.get('from')), b = point(q.get('to')); return cached('r' + a + b, 24 * HOUR, 48 * HOUR, () => loadRoute(a, b)); },
   elevation: q => { const p = q.get('pts'); return cached('ge' + p, 720 * HOUR, 9000 * HOUR, async () => (await get(`${SRC.meteo}/v1/elevation?${many(p)}`, 12000)).elevation.map(x => Number.isFinite(x) ? x : 0)); },

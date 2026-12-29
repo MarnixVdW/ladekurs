@@ -29,8 +29,8 @@ let garage = []; try { garage = (JSON.parse(localStorage.getItem('ladekurs-autos
 // Tarif je Fahrzeug: Tesla zahlt den Mitgliederpreis, andere Marken ohne Abo den höheren
 let rates = {}; try { rates = JSON.parse(localStorage.getItem('ladekurs-tarife')) || {}; } catch {}
 const rateOf = (key, brand) => rates[key] || (brand === 'tesla' ? 'm' : 'x'), saveRates = () => { try { localStorage.setItem('ladekurs-tarife', JSON.stringify(rates)); } catch {} };
-const FIELDS = ['car', 'kwh', 'use', 'soc', 'temp', 'tar', 'goal', 'reserve', 'arrive', 'max', 'kw', 'mins', 'brand', 'home', 'cur', 'off', 'only', 'round', 'stay', 'stayp', 'speed', 'warm', 'near', 'loc'];
-const DEF = { car: '4', kwh: 75, use: 19, soc: 80, temp: 'auto', speed: '', round: '', stay: 0, stayp: .3, tar: 'm', goal: 'mix', reserve: 10, arrive: 10, max: 80, kw: 250, mins: '', brand: 'tesla', home: .3, cur: 'EUR', off: '6', only: '', warm: '', near: '', loc: '' };
+const FIELDS = ['car', 'kwh', 'use', 'soc', 'temp', 'tar', 'goal', 'reserve', 'arrive', 'max', 'kw', 'mins', 'brand', 'home', 'cur', 'off', 'only', 'round', 'stay', 'stayp', 'speed', 'warm', 'near', 'loc', 'gen'];
+const DEF = { car: '4', kwh: 75, use: 19, soc: 80, temp: 'auto', speed: '', round: '', stay: 0, stayp: .3, tar: 'm', goal: 'mix', reserve: 10, arrive: 10, max: 80, kw: 250, mins: '', brand: 'tesla', home: .3, cur: 'EUR', off: '6', only: '', warm: '', near: '', loc: '', gen: '' };
 let fx = { EUR: 1, CHF: .9247, CZK: 24.435, DKK: 7.4757, GBP: .83609, HUF: 366.55, NOK: 10.609, PLN: 4.4338, RON: 5.349, SEK: 11.2555, TRY: 55.0132 }; // EZB, 22.12.2026
 let lag = 0, stand = '7.12.2026', sites = [], cities = [], graph, live = null, server = false, last = null, seq = 0;
 let place = { from: { n: 'München', a: 48.137, o: 11.575, c: 'DE' }, to: { n: 'Hamburg', a: 53.55, o: 9.993, c: 'DE' } };
@@ -82,6 +82,9 @@ const put = s => { for (const f of FIELDS) if (s[f] !== undefined) $(f).value = 
 let before = null;
 const state = () => ({ ...Object.fromEntries(FIELDS.map(f => [f, $(f).value])), place: place.from.gps || place.to.gps ? before : place });
 const save = () => { try { localStorage.setItem('ladekurs', JSON.stringify(state())); } catch {} };
+// Währung für alle Beträge; Namen in der gewählten Sprache
+const CURS = ['EUR', 'CHF', 'GBP', 'DKK', 'NOK', 'SEK', 'PLN', 'CZK', 'HUF', 'RON', 'TRY'];
+{ let nm = c => c; try { const d = new Intl.DisplayNames([LOC[lang]], { type: 'currency' }); nm = c => `${c} (${d.of(c)})`; } catch {} $('cur').innerHTML = CURS.map(c => `<option value="${c}">${esc(nm(c))}`).join(''); }
 put(DEF); try { const o = JSON.parse(localStorage.getItem('ladekurs')) || {}; if (o.kwh && o.round === undefined) o.temp = 'auto'; put(o); } catch {}
 let depOwn = false; $('dep').value = local(new Date()); $('rdep').value = local(new Date(Date.now() + 1728e5));
 const trip2 = () => { $('back').hidden = !round(); }; trip2();
@@ -129,7 +132,9 @@ $('r-go').onclick = () => {
 $('r-out').onclick = e => { const b = e.target.closest('button'); if (!b) return; if ('learn' in b.dataset) takeUse(); else { delete meas[$('car').value]; saveMeas(); learned(); } };
 for (const f of ['kwh', 'use', 'kw', 'mins', 'brand']) $(f).addEventListener('input', () => { $('car').value = OWN; $('car-e').hidden = true; });
 $('form').addEventListener('input', () => { range(); save(); });
-$('form').addEventListener('change', e => { if (e.target.id === 'dep') depOwn = true; save(); if (e.target.id === 'arrive') side.out.arrive = side.back.arrive = null; if (FIELDS.includes(e.target.id) || /dep$/.test(e.target.id)) { if (e.target.id === 'round') { trip2(); aim('out'); if (round() && new Date($('rdep').value) <= new Date($('dep').value)) $('rdep').value = local(new Date(+new Date($('dep').value) + 1728e5)); } calc(e.target.id === 'round'); } });
+// Beim Wechsel der Währung die selbst eingetragenen Strompreise mit umrechnen
+let curWas = $('cur').value; $('cur').addEventListener('change', () => { const c = $('cur').value, f = (fx[c] || 1) / (fx[curWas] || 1); for (const id of ['home', 'stayp']) if ($(id).value !== '') $(id).value = +(num(id) * f).toFixed(2); curWas = c; map.closePopup(); });
+$('form').addEventListener('change', e => { if (e.target.id === 'gen' && sites.length) { map.closePopup(); markers(); labels(); } if (e.target.id === 'dep') depOwn = true; save(); if (e.target.id === 'arrive') side.out.arrive = side.back.arrive = null; if (FIELDS.includes(e.target.id) || /dep$/.test(e.target.id)) { if (e.target.id === 'round') { trip2(); aim('out'); if (round() && new Date($('rdep').value) <= new Date($('dep').value)) $('rdep').value = local(new Date(+new Date($('dep').value) + 1728e5)); } calc(e.target.id === 'round'); } });
 $('form').onsubmit = async e => { e.preventDefault(); if (!(await resolver.from()) || !(await resolver.to())) return; calc(true); if (innerWidth < 700) $('res').scrollIntoView({ behavior: 'smooth' }); };
 $('swap').onclick = () => { place = { from: place.to, to: place.from }; if (before) before = { from: before.to, to: before.from }; settle.from(); settle.to(); forget(); save(); calc(true); };
 
@@ -184,24 +189,74 @@ function setOwn(id, p) { if (p > 0) own[id] = p; else delete own[id]; try { loca
 /* ---------- Karte ---------- */
 const css = v => { const p = document.createElement('i'); p.style.color = `var(${v})`; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
 const map = L.map('map', { preferCanvas: true, zoomControl: false, minZoom: 4, maxZoom: 17, maxBounds: [[30, -28], [73, 50]] }).setView([50.6, 10.4], 6);
-L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 14], autoPanPaddingBottomRight: [58, 14] }); const popW = () => Math.min(300, $('map').clientWidth - 96), popH = () => Math.max(170, $('map').clientHeight - 60);
+L.Popup.mergeOptions({ autoPanPaddingTopLeft: [10, 14], autoPanPaddingBottomRight: [58, 14] }); const popW = () => Math.min(300, $('map').clientWidth - 96), popH = () => Math.max(170, $('map').clientHeight - (innerWidth < 700 ? 40 : 60));
 map.on('popupopen', e => e.popup.getElement()?.querySelector('.leaflet-popup-close-button')?.setAttribute('aria-label', tx`Schließen`));
 for (const k of ['maxWidth', 'maxHeight']) Object.defineProperty(L.Popup.prototype.options, k, { get: k === 'maxWidth' ? popW : popH, set() {}, enumerable: true, configurable: true });
-map.on('popupopen popupclose', e => document.querySelector('.map').classList.toggle('pop', e.type === 'popupopen'));
+map.on('popupopen popupclose', e => document.querySelector('.map').classList.toggle('popen', e.type === 'popupopen'));
+// Handy: Passt ein Popup nicht ganz auf die Karte, wächst sie, solange es offen ist
+{
+  const box = document.querySelector('.map'); let mine = '', was = '';
+  map.on('popupopen', e => { if (innerWidth >= 700) return; const c = e.popup.getElement()?.querySelector('.leaflet-popup-content'), miss = c ? c.scrollHeight - c.clientHeight : 0; if (miss < 2) return;
+    if (!mine) was = box.style.getPropertyValue('--mh'); mine = Math.min(Math.round(box.offsetHeight + miss + 4), innerHeight - 60) + 'px'; box.style.setProperty('--mh', mine); map.invalidateSize({ pan: false }); e.popup.update(); });
+  map.on('popupclose', () => setTimeout(() => { if (!mine || document.querySelector('.leaflet-popup:not([style*="opacity: 0"])') && map._popup?.isOpen()) return; if (box.style.getPropertyValue('--mh') === mine) was ? box.style.setProperty('--mh', was) : box.style.removeProperty('--mh'); mine = ''; map.invalidateSize({ pan: false }); }, 60));
+}
 map.attributionControl.setPrefix(''); L.control.zoom({ position: 'topright', zoomInTitle: tx`Vergrößern`, zoomOutTitle: tx`Verkleinern` }).addTo(map);
 const pane = map.createPane('sites'); pane.style.zIndex = 450; const canvas = L.canvas({ pane: 'sites', tolerance: 6 });
-const Diamond = L.CircleMarker.extend({ _updatePath() { if (!this._renderer._drawing || this._empty()) return; const c = this._renderer._ctx, p = this._point, r = this._radius * 1.3; c.beginPath(); c.moveTo(p.x, p.y - r); c.lineTo(p.x + r, p.y); c.lineTo(p.x, p.y + r); c.lineTo(p.x - r, p.y); c.closePath(); this._renderer._fillStroke(c, this); } });
+/* Marke: Kreis = fester, Raute = variabler Tarif; der Ring zeigt die Säulen-Version, bei gemischten Standorten geteilt */
+const GEN = { 2: '#8f1414', 3: '#ffffff', 4: '#00d68a' }, LINE = '#0b0d10', SHUT = '#8a929c', SOON = '#8b2be2', gens = s => s.g ? [2, 3, 4].filter((_, i) => s.g[i]) : [];
+// Filter „Säulen-Version“: gemischte Standorte zählen, wenn eine passende Säule dabei ist. usable = darf automatisch eingeplant werden
+const genOk = s => { const v = $('gen').value; return !v || gens(s).some(g => v.includes(g)); }, usable = s => !s.shut && genOk(s);
+const genText = s => { const g = gens(s); return !g.length ? tx`Version unbekannt` : g.length === 1 ? 'V' + g[0] : g.map(v => `${nf(s.g[v - 2])} × V${v}`).join(', '); };
+const ringBg = g => !g.length ? 'var(--bg)' : `conic-gradient(${g.map((v, i) => `${GEN[v]} ${i / g.length * 360}deg ${(i + 1) / g.length * 360}deg`).join(',')})`;
+const ringIcon = g => `<span class="rg" style="background:${ringBg(g)}"></span>`, genLine = s => `${ringIcon(gens(s))}<b>${genText(s)}</b>`;
+const adr = s => s.adr ? `<p class="ad">${esc(s.adr)}</p>` : '', shutBox = s => s.shut ? `<p class="warn">${tx`Vorübergehend geschlossen.`} ${tx`Ladekurs plant diese Station nicht von selbst ein.`}</p>` : '';
+const ringW = r => r < 4 ? 1.5 : r < 6 ? 2.2 : r < 8 ? 3 : 3.6;
+const Pin = L.CircleMarker.extend({ _updatePath() {
+  if (!this._renderer._drawing || this._empty()) return; const c = this._renderer._ctx, p = this._point, o = this.options, r = this._radius, w = ringW(r), g = o.gens;
+  const path = q => { c.beginPath(); if (o.diamond) { q *= 1.3; c.moveTo(p.x, p.y - q); c.lineTo(p.x + q, p.y); c.lineTo(p.x, p.y + q); c.lineTo(p.x - q, p.y); c.closePath(); } else c.arc(p.x, p.y, q, 0, 2 * Math.PI); };
+  const fill = (q, col) => { path(q); c.fillStyle = col; c.fill(); };
+  c.globalAlpha = 1; if (!g.length && !o.soon) { fill(r + 1.2, LINE); fill(r, o.fillColor); return; }
+  if (!o.soon) fill(r + w + .9, LINE);
+  if (o.soon) {
+    const q = r + 1; c.lineCap = 'butt'; if (o.soon === 1) { fill(q + 1.6, '#fff'); fill(q + .4, SOON); return; }
+    fill(q + 1.4, '#fff'); c.setLineDash([q * Math.PI / 5, q * Math.PI / 5]); path(q); c.lineWidth = r > 4 ? 2.6 : 2.2; c.strokeStyle = SOON; c.stroke(); c.setLineDash([]); return;
+  }
+  g.forEach((v, i) => { if (g.length > 1) { const a = k => k / g.length * 2 * Math.PI - Math.PI / 2; c.save(); c.beginPath(); c.moveTo(p.x, p.y); c.arc(p.x, p.y, 40, a(i), a(i + 1)); c.closePath(); c.clip(); } fill(r + w, GEN[v]); if (g.length > 1) c.restore(); });
+  if (r > 4) fill(r + .7, LINE); fill(r, o.fillColor);
+} });
 const groups = { fix: L.layerGroup().addTo(map), var: L.layerGroup().addTo(map) }, trip = L.layerGroup().addTo(map), counts = L.layerGroup().addTo(map);
-const rad = () => { const z = map.getZoom(); return z < 6 ? 3.2 : z < 8 ? 5 : z < 10 ? 7 : 9; };
+const rad = () => { const z = map.getZoom(); return z < 6 ? 2.9 : z < 8 ? 4.4 : z < 10 ? 6.2 : 8; };
 function markers() {
-  const col = { fix: css('--fix'), var: css('--var'), ink: css('--ink') }, r = rad(); groups.fix.clearLayers(); groups.var.clearLayers();
-  for (const s of sites) { const v = K.isVar(s), k = v ? 'var' : 'fix'; const m = new (v ? Diamond : L.CircleMarker)([s.a, s.o], { renderer: canvas, radius: r, weight: 1.2, color: col.ink, fillColor: col[k], fillOpacity: 1 }); m.bindPopup(() => popup(s)); m.addTo(groups[k]); s.mk = m; }
+  const col = { fix: css('--fix'), var: css('--var') }, r = rad(); groups.fix.clearLayers(); groups.var.clearLayers();
+  const cnt = { fix: 0, var: 0 }; for (const s of sites) { s.mk = null; if (!genOk(s)) continue; const v = K.isVar(s), k = v ? 'var' : 'fix'; cnt[k]++; const m = new Pin([s.a, s.o], { renderer: canvas, radius: r, weight: 8, fillColor: s.shut ? SHUT : col[k], diamond: v, gens: gens(s) }); m.bindPopup(() => popup(s)); m.addTo(groups[k]); s.mk = m; }
+  $('n-var').textContent = nf(cnt.var); $('n-fix').textContent = nf(cnt.fix); drawSoon();
 }
-map.on('zoomend', () => { const r = rad(); for (const s of sites) s.mk?.setRadius(r); });
+map.on('zoomend', () => { const r = rad(); for (const s of sites) s.mk?.setRadius(r); soonL.eachLayer(m => m.setRadius(soonR(r))); });
 map.on('moveend', labels);
 function labels() { counts.clearLayers(); if (!live || map.getZoom() < 8) return; const b = map.getBounds(); let n = 0;
-  for (const s of sites) { const l = live[s.id]; if (!l || !b.contains([s.a, s.o]) || !$(K.isVar(s) ? 'k-var' : 'k-fix').checked || n++ > 150) continue; L.marker([s.a, s.o], { interactive: false, icon: L.divIcon({ className: l.lag > .5 ? 'cnt old' : 'cnt', html: l.f + '/' + l.t, iconSize: [40, 20], iconAnchor: [-9, 10] }) }).addTo(counts); } }
+  for (const s of sites) { const l = live[s.id]; if (!l || !genOk(s) || !b.contains([s.a, s.o]) || !$(K.isVar(s) ? 'k-var' : 'k-fix').checked || n++ > 150) continue; L.marker([s.a, s.o], { interactive: false, icon: L.divIcon({ className: l.lag > .5 ? 'cnt old' : 'cnt', html: l.f + '/' + l.t, iconSize: [40, 20], iconAnchor: [-9, 10] }) }).addTo(counts); } }
 for (const k of ['fix', 'var']) $('k-' + k).onchange = e => { e.target.checked ? groups[k].addTo(map) : groups[k].remove(); labels(); };
+
+// Kommende Standorte: eigene Ebene, in der Legende einschaltbar
+const soonR = r => Math.max(4, r * .95), soonIcon = k => `<svg class="si" viewBox="0 0 20 20" aria-hidden="true">${k === 1 ? `<circle cx="10" cy="10" r="8" fill="${SOON}"/>` : `<circle cx="10" cy="10" r="7.6" fill="#fff" stroke="${SOON}" stroke-width="3.4" pathLength="10" stroke-dasharray="1 1"/>`}</svg>`;
+let soon = []; const soonL = L.layerGroup(), soonName = k => k === 1 ? tx`Im Bau` : k === 2 ? tx`Genehmigt` : tx`Geplant`;
+const since2 = d => d < 60 ? tx`seit etwa ${nf(Math.max(1, d))} Tagen` : tx`seit etwa ${nf(Math.round(d / 30))} Monaten`;
+function drawSoon() { soonL.clearLayers(); const r = soonR(rad()); for (const x of [...soon].sort((a, b) => b[3] - a[3])) new Pin([x[0], x[1]], { renderer: canvas, radius: r, weight: 8, soon: x[3], gens: [] }).bindPopup(() => soonPop(x)).addTo(soonL); $('k-new').checked && soon.length ? soonL.addTo(map) : soonL.remove(); }
+const soonPop = x => { const g = [2, 3, 4].filter((_, i) => x[5 + i]); return `<div class="pop"><b>${esc(x[2])}</b><p class="tag">${soonIcon(x[3])}<b>${soonName(x[3])}</b> ${since2(x[9])}</p>${x[4] ? `<p>${tx`${x[4]} Säulen vorgesehen`}${g.length ? ', ' + g.map(v => 'V' + v).join(' + ') : ''}</p>` : ''}${x[8] ? `<p>${esc(x[8])}</p>` : ''}<p>${x[10] ? tx`Voraussichtlich für alle Marken.` : ''} ${tx`Hier kannst du noch nicht laden.`}</p></div>`; };
+$('k-new').onchange = () => { try { localStorage.setItem('ladekurs-neu', $('k-new').checked ? '1' : ''); } catch {} drawSoon(); };
+try { $('k-new').checked = !!localStorage.getItem('ladekurs-neu'); } catch {}
+// Legende: Knopf auf der Karte, bleibt so wie zuletzt eingestellt
+const Leg = L.Control.extend({ options: { position: 'topright' }, onAdd() { const b = L.DomUtil.create('button', 'lgb'); b.id = 'lg-b'; b.type = 'button'; b.setAttribute('aria-controls', 'lg'); b.innerHTML = `<i>${[2, 3, 4].map(v => ringIcon([v])).join('')}</i>${tx`Legende`}`; L.DomEvent.disableClickPropagation(b); b.onclick = () => legend($('lg').hidden, true); return b; } });
+map.addControl(new Leg());
+function legend(on, keep) { $('lg').hidden = !on; $('lg-b').setAttribute('aria-expanded', !!on); if (keep) try { localStorage.setItem('ladekurs-legende', on ? '1' : ''); } catch {} }
+$('lg-x').onclick = () => { legend(false, true); $('lg-b').focus(); };
+{ let on = ''; try { on = localStorage.getItem('ladekurs-legende'); } catch {} legend(!!on); }
+function drawLegend() {
+  const n = [0, 0, 0, 0, 0]; let z = 0; for (const s of sites) { if (s.shut) z++; const g = gens(s); n[!g.length ? 4 : g.length > 1 ? 3 : g[0] - 2]++; }
+  const li = (icon, name, more, k) => `<li>${icon}<span><b>${name}</b><small>${more}</small></span><span>${nf(k)}</span></li>`;
+  $('lg-l').innerHTML = li(ringIcon([2]), 'V2', tx`bis ${150} kW`, n[0]) + li(ringIcon([3]), 'V3', tx`bis ${250} kW`, n[1]) + li(ringIcon([4]), 'V4', tx`250 bis 500 kW`, n[2]) + li(ringIcon([3, 4]), tx`Gemischt`, tx`mehrere Farben`, n[3]) + (n[4] ? li(ringIcon([]), tx`Unbekannt`, tx`ohne Ring`, n[4]) : '') + (z ? li('<span class="rg zu"></span>', tx`Geschlossen`, tx`grau`, z) : '');
+  $('k-new').disabled = !soon.length; $('new-m').innerHTML = soon.length ? `<span>${soonIcon(1)}${tx`${nf(soon.filter(x => x[3] === 1).length)} im Bau`}</span><span>${soonIcon(2)}${tx`${nf(soon.filter(x => x[3] > 1).length)} geplant`}</span>` : server ? tx`Wird geladen …` : offline ? tx`Dafür brauchst du eine Internetverbindung.` : tx`In der Demo nicht verfügbar, nur in der Online-Version.`;
+}
 
 const sym = { EUR: '€', CHF: 'CHF', GBP: '£' }, unit = s => (sym[s.cur] || s.cur) + (s.u === 'min' ? '/min' : '/kWh');
 const price = (s, r) => s.u === 'min' ? cash(r[1], s.cur) + '–' + cash(r[r.length - 1], s.cur) + '/min' : cash(r[1], s.cur) + '/kWh';
@@ -214,12 +269,34 @@ function liveText(s) {
   if (l.lag > .5) return `<span class="m">${tx`Zuletzt gemeldet: ${l.f} von ${l.t} frei. Die Meldung ist ${dur(l.lag)} alt.`}</span>`;
   return `<span class="free${l.f ? '' : ' none'}">${tx`${l.f} von ${l.t} frei`}</span>${l.x ? ', ' + tx`${l.x} außer Betrieb` : ''}`;
 }
+// Marke wie auf der Karte: Form und Füllung = Tarif, Ring = Version
+function markIcon(s) {
+  const g = gens(s), v = K.isVar(s), d = v ? 'M15 3L27 15L15 27L3 15Z' : 'M15 4A11 11 0 0 1 15 26A11 11 0 0 1 15 4Z', seg = 100 / (g.length || 1);
+  return `<svg class="mk" viewBox="0 0 30 30" aria-hidden="true"><path d="${d}" fill="${s.shut ? SHUT : v ? 'var(--var)' : 'var(--fix)'}" stroke="${LINE}" stroke-width="6" stroke-linejoin="${v ? 'miter' : 'round'}"/>${g.map((x, i) => `<path d="${d}" fill="none" pathLength="100" stroke="${GEN[x]}" stroke-width="4"${g.length > 1 ? ` stroke-dasharray="${seg} ${100 - seg}" stroke-dashoffset="${-i * seg}"` : ''}/>`).join('')}</svg>`;
+}
+// Eine Zeile: frei, gesamt und Leistung
+function freeLine(s) {
+  const l = live?.[s.id], kw = tx`bis ${s.k} kW`; if (!l) return `${tx`${s.s} Säulen, bis ${s.k} kW`}${server ? `<span class="m">, ${tx`nicht live`}</span>` : ''}`;
+  if (l.lag > .5) return `<span class="m">${tx`${l.f} von ${l.t} frei vor ${dur(l.lag)}`}</span>, ${kw}`;
+  return `<span class="free${l.f ? '' : ' none'}">${tx`${l.f} von ${l.t} frei`}</span>${l.x ? ', ' + tx`${l.x} außer Betrieb` : ''}, ${kw}`;
+}
+// Preisdiagramm: unter jedem Block sein Preis, darunter die Uhrzeiten, zu denen er wechselt. Beschriftungen rücken auseinander statt sich zu überdecken
+const BARW = 270;
+function spread(L, gap) { let x = 0; for (const q of L) { q.x = Math.max(x, Math.min(BARW - q.w, q.c - q.w / 2)); x = q.x + q.w + gap; } x = BARW; for (const q of [...L].reverse()) { q.x = Math.max(0, Math.min(q.x, x - q.w)); x = q.x - gap; } return L; }
+function priceBars(s, tar, h) {
+  const B = s[tar], v = K.isVar(s), hi = Math.max(...B.map(b => b[1])), end = i => i + 1 < B.length ? B[i + 1][0] : 24, on = B.findIndex((b, i) => h >= b[0] && h < end(i)), X = t => t / 24 * BARW, at = q => `style="left:${q.x.toFixed(1)}px;width:${q.w}px"`;
+  const lab = B.map((b, i) => { const t = nf(b[1], 2); return { t, w: t.length * 8 + 2, c: (X(b[0]) + X(end(i))) / 2, on: i === on }; });
+  // Wird es eng, entfällt der letzte Preis, wenn er derselbe ist wie der erste (die Nacht geht über Mitternacht weiter)
+  let P = spread(lab, 3); if (P.length > 2 && B[0][1] === B[B.length - 1][1] && P.some(q => Math.abs(q.x - Math.max(0, Math.min(BARW - q.w, q.c - q.w / 2))) > 2)) { P = spread(lab.slice(0, -1), 3); if (on === B.length - 1) P[0].on = true; }
+  const T = spread([...B.map(b => b[0]), 24].filter((t, i, a) => t !== 24 || a[i - 1] < 22).map(t => ({ t: t % 1 ? hh(t) : String(t), w: t % 1 ? 34 : t < 10 ? 9 : 17, c: X(t) })), 2);
+  return `<div class="pv" role="img" aria-label="${tx`Preise`}: ${B.map(b => tx`ab ${hh(b[0])}` + ' ' + nf(b[1], 2)).join(', ')} ${unit(s)}"><div class="bars ${v ? 'v' : ''}">${[...Array(24)].map((_, i) => `<i class="${i === Math.floor(h) ? 'now' : ''}${B.some(b => b[0] === i && i) ? ' st' : ''}" style="height:${K.rateAt(s, tar, i)[1] / hi * 100}%"></i>`).join('')}</div><div class="pr">${P.map(q => `<b class="${q.on ? 'on' : ''}" ${at(q)}>${q.t}</b>`).join('')}</div><div class="tm">${T.map(q => `<span ${at(q)}>${q.t}</span>`).join('')}</div></div>`;
+}
+const inMine = (s, r) => { const c = $('cur').value; if (s.cur === c || !fx[s.cur] || !fx[c]) return ''; const t = v => cash(v / fx[s.cur] * fx[c], c); return `<span class="mine">≈ ${s.u === 'min' ? t(r[1]) + '–' + t(r[r.length - 1]) : t(r[1])}</span>`; };
 function popup(s) {
-  const tar = $('tar').value, d = new Date(), h = K.localHour(s, d.getHours() + d.getMinutes() / 60, 0, tz0()), v = K.isVar(s), now = K.rateAt(s, tar, h), all = [...Array(24)].map((_, i) => K.rateAt(s, tar, i)[1]), hi = Math.max(...all);
-  return `<div class="pop"><b>${esc(title(s))}</b><p>${tx`${s.s} Säulen, bis ${s.k} kW`}</p>${server ? `<p>${liveText(s)}</p>` : ''}<p class="tag"><span class="i ${v ? 'v' : ''}"></span>${v ? tx`Variabler Tarif` : tx`Fester Tarif`}</p><p>${tx`Jetzt <b>${price(s, now)}</b>`}</p>
-  <div class="pb"><button type="button" data-wave="${esc(s.id)}">${tx`Reichweite zeigen`}</button>${pins.has(s.id) || last?.p.ok && last.p.stops.some(q => q.s === s) ? `<button type="button" data-skip="${esc(s.id)}">${tx`Aus Route löschen`}</button>` : `<button type="button" data-pin="${esc(s.id)}">${tx`Zur Route hinzufügen`}</button>`}</div>
-  <div class="bars ${v ? 'v' : ''}" role="img" aria-label="${tx`Preis je Stunde, ${nf(Math.min(...all), 2)} bis ${nf(hi, 2)}`}">${all.map((x, i) => `<i class="${i === Math.floor(h) ? 'now' : ''}" style="height:${x / hi * 100}%"></i>`).join('')}</div><div class="ax"><span>${tx`0 Uhr`}</span><span>12</span><span>24</span></div>
-  ${v ? `<p>${s[tar].map(b => tx`ab ${hh(b[0])}` + ' ' + nf(b[1], 2)).join(', ')} ${unit(s)}</p>` : ''}
+  const tar = $('tar').value, d = new Date(), h = K.localHour(s, d.getHours() + d.getMinutes() / 60, 0, tz0()), v = K.isVar(s), now = K.rateAt(s, tar, h);
+  return `<div class="pop"><b>${esc(title(s))}</b>${adr(s)}${shutBox(s)}<p class="tag">${markIcon(s)}<span><b>${genText(s)}</b>, ${v ? tx`variabler Tarif` : tx`fester Tarif`}</span></p><p>${freeLine(s)}</p><p class="now1">${tx`Jetzt <b>${price(s, now)}</b>`} ${inMine(s, now)}</p>
+  <div class="pb"><button type="button" data-wave="${esc(s.id)}">${tx`Reichweite`}</button>${pins.has(s.id) || last?.p.ok && last.p.stops.some(q => q.s === s) ? `<button type="button" data-skip="${esc(s.id)}">${tx`Aus Route löschen`}</button>` : `<button type="button" data-pin="${esc(s.id)}">${tx`Zur Route hinzufügen`}</button>`}</div>
+  ${priceBars(s, tar, h)}
   <p>${links(s)}</p></div>`;
 }
 
@@ -309,8 +386,8 @@ async function compute(d, T, me) {
   if (!raw) return { fail: must.length ? () => tx`Eine hinzugefügte Station ist auf der Straße nicht erreichbar.` : () => tx`Wähle einen anderen Start oder ein anderes Ziel.` };
   const car = { kwh: num('kwh'), use: num('use'), kw: num('kw'), min: +$('mins').value || 0, other: $('brand').value !== 'tesla' }, max = Math.round(num('max') / 5) * 5, manual = $('temp').value === 'auto' ? 1.1 : +$('temp').value;
   const at = (ms, x) => rules(ms, T.start, T.arrive, { ...(T.hi ? { max: 100 } : {}), ...x });
-  const all = sites.filter(s => !S.skip.has(s.id)), fixed = all.filter(s => !K.isVar(s)), onlyFix = $('only').value === 'fix', off = +$('off').value;
-  const speed = +$('speed').value, set = [...charge.keys()].map(site).filter(s => !S.pins.has(s.id));
+  const all = sites.filter(s => !S.skip.has(s.id) && usable(s)), fixed = all.filter(s => !K.isVar(s)), onlyFix = $('only').value === 'fix', off = +$('off').value;
+  const speed = +$('speed').value, set = [...charge.keys()].map(site).filter(s => !S.pins.has(s.id) && usable(s));
   // bare = ohne eingestellte Lademengen, zum Vergleich mit der Automatik
   const solve = (r, wx, pool, km, x, ms, bare) => { const rt = K.energize(r, ms, car.use, wx, manual, speed ? { v: speed, land: lands(r) } : null), hand = bare ? [] : set; return { rt, p: K.plan(rt, [...K.along(rt, pool.filter(s => !S.pins.has(s.id) && !hand.includes(s)), km), ...K.along(rt, hand, 25).map(c => ({ ...c, pin: true })), ...rt.via.map((s, i) => S.pins.has(s.id) ? { s, off: 0, pin: true, ...rt.marks[i] } : null).filter(Boolean)].sort((a, b) => a.km - b.km), car, at(ms, { ...(bare ? { arrive: T.auto, max } : {}), ...x, fix: bare ? null : charge })) }; };
   const widen = async (r, pool, x, only) => { const wx = await weather(r, T.ms); let v; for (const km of only ? [off] : [off, 15, 25]) { if (km < off) continue; v = { ...solve(r, wx, pool, km, x, T.ms), wide: km > off, again: ms => solve(r, wx, pool, km, x, ms).p, auto: () => solve(r, wx, pool, km, x, T.ms, true).p, goal: v => solve(r, wx, pool, km, { ...x, arrive: v, max: 100 }, T.ms).p.ok }; if (v.p.ok) break; } return v; };
@@ -409,7 +486,7 @@ function draw(fit) {
   const { rt, p, list } = last; trip.clearLayers();
   for (const v of list) if (v.rt !== rt) L.polyline(v.rt.p, { color: '#7b8490', weight: 5, opacity: .75 }).on('click', () => choose(v.key)).bindTooltip(tx`Andere Variante`, { sticky: true }).addTo(trip);
   L.polyline(rt.p, { color: '#fff', weight: 9, opacity: .9, interactive: false }).addTo(trip); L.polyline(rt.p, { color: '#e6261f', weight: 5.5, interactive: false }).addTo(trip);
-  for (const [q, w] of [[rt.p[0], 'from'], [rt.p[rt.p.length - 1], 'to']]) L.marker(q, { zIndexOffset: 900, title: last[w].n, icon: L.divIcon({ className: 'endp', html: '<i class="end"></i>', iconSize: [36, 36] }) }).bindPopup(() => `<div class="pop"><b>${esc(last[w].n)}</b><p>${w === 'from' ? tx`Start` : tx`Ziel`}${last.p.ok ? `: ${tx`${pc(w === 'from' ? last.o.start : last.p.soc)} Akku`}` : ''}</p><div class="pb"><button type="button" data-range="${w}">${tx`Reichweite zeigen`}</button></div></div>`).addTo(trip);
+  for (const [q, w] of [[rt.p[0], 'from'], [rt.p[rt.p.length - 1], 'to']]) L.marker(q, { zIndexOffset: 900, title: last[w].n, icon: L.divIcon({ className: 'endp', html: '<i class="end"></i>', iconSize: [36, 36] }) }).bindPopup(() => `<div class="pop"><b>${esc(last[w].n)}</b><p>${w === 'from' ? tx`Start` : tx`Ziel`}${last.p.ok ? `: ${tx`${pc(w === 'from' ? last.o.start : last.p.soc)} Akku`}` : ''}</p><div class="pb"><button type="button" data-range="${w}">${tx`Reichweite`}</button></div></div>`).addTo(trip);
   if (p.ok) p.stops.forEach((s, i) => L.marker([s.s.a, s.s.o], { zIndexOffset: 1000, title: title(s.s), icon: L.divIcon({ className: 'num', html: i + 1, iconSize: [30, 30] }) }).bindPopup(() => popup(s.s)).addTo(trip));
   if (fit) map.fitBounds(L.latLngBounds(list.flatMap(v => v.rt.p)), { padding: [34, 34], paddingBottomRight: [34, 70] });
 }
@@ -433,11 +510,11 @@ function addList() {
   const hit = sites.filter(x => !pins.has(x.id) && (norm(x.n).includes(a) || norm2(x.n).includes(b))).slice(0, 40).map(x => [near(x), x]).sort((x, y) => x[0] - y[0]).slice(0, 6);
   $('add-l').innerHTML = hit.map(([d, x]) => row(x, 'data-pin="' + esc(x.id) + '"', d < 1 ? tx`an der Route` : tx`rund ${nf(d)} km von der Route`)).join('') || `<p class="m">${tx`Kein Supercharger mit diesem Namen in der Liste.`}</p>`;
 }
-const row = (x, attr, note, r = nowRate(x)) => `<button type="button" class="alt" ${attr}><span class="i ${K.isVar(x) ? 'v' : ''}"></span><span><b>${esc(title(x))}</b><small>${note}</small></span><span>${price(x, r)}</span></button>`;
+const row = (x, attr, note, r = nowRate(x)) => `<button type="button" class="alt" ${attr}><span class="i ${K.isVar(x) ? 'v' : ''}"></span><span><b>${esc(title(x))}</b><small>${note}, ${genText(x)}${x.shut ? ', ' + tx`vorübergehend geschlossen` : ''}</small></span><span>${price(x, r)}</span></button>`;
 // Andere Stationen in der Nähe eines Stopps
 function others(id) {
   const { rt, p, o } = last, q = p.stops.find(q => q.s.id === id), used = new Set(p.stops.map(q => q.s.id)); if (!q) return '';
-  const c = K.along(rt, sites.filter(x => !used.has(x.id) && !skip.has(x.id)), 15).map(x => ({ ...x, d: x.km - q.pos })).filter(x => Math.abs(x.d) < 120).sort((a, b) => Math.abs(a.d) + a.off * 4 - Math.abs(b.d) - b.off * 4).slice(0, 6).sort((a, b) => a.d - b.d);
+  const c = K.along(rt, sites.filter(x => !used.has(x.id) && !skip.has(x.id) && usable(x)), 15).map(x => ({ ...x, d: x.km - q.pos })).filter(x => Math.abs(x.d) < 120).sort((a, b) => Math.abs(a.d) + a.off * 4 - Math.abs(b.d) - b.off * 4).slice(0, 6).sort((a, b) => a.d - b.d);
   return c.map(x => row(x.s, `data-swap="${esc(id)}|${esc(x.s.id)}"`, `${ahead(x.d)}, ${tx`${nf(x.off, 1)} km neben der Route`}`, K.rateAt(x.s, o.tar, q.hr))).join('') || `<p class="m">${tx`In der Nähe liegt keine andere Station.`}</p>`;
 }
 const money = e => cash(e * fx[$('cur').value], $('cur').value);
@@ -475,7 +552,7 @@ function missing(rt) {
 const ln = (u, n) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`;
 function render() {
   if (!last) return; const { rt, p, dep, car, o, wide, from, to } = last, res = $('res'), cu = $('cur').value, m = e => cash(e * fx[cu], cu), when = h => new Date(+dep + h * 36e5);
-  if (!p.ok) { res.innerHTML = `${tabs()}<h2>${tx`Mit diesen Werten nicht erreichbar`}</h2><p>${tx`Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.`}</p><p class="warn">${pins.size || skip.size ? tx`Nimm unten eine deiner Änderungen zurück, starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.` : tx`Starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.`}</p>${changes()}`; return; }
+  if (!p.ok) { res.innerHTML = `${tabs()}<h2>${tx`Mit diesen Werten nicht erreichbar`}</h2><p>${tx`Nach etwa ${nf(p.reach)} von ${nf(rt.km[rt.km.length - 1])} km liegt kein passender Supercharger mehr in Reichweite.`}${$('gen').value ? ' ' + tx`Der Filter „Säulen-Version“ ist an, das lässt weniger Stationen übrig.` : ''}</p><p class="warn">${pins.size || skip.size ? tx`Nimm unten eine deiner Änderungen zurück, starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.` : tx`Starte mit mehr Akku, senke die Reserve oder lass das Auto höher als ${pc(o.max)} laden.`}</p>${changes()}`; return; }
   const ch = p.stops.reduce((a, s) => a + s.min + s.wait, 0), homeE = Math.max(0, o.start - p.soc) / 100 * car.kwh / .9 * num('home') / fx[cu], tot = p.eur + homeE;
   const day = d => d.toDateString() === dep.toDateString() ? '' : d.toLocaleDateString(LOC[lang], { weekday: 'short' }) + ' ';
   const drive = (km, h) => `<li class="d">${tx`${nf(km)} km, ${dur(h)} Fahrt`}</li>`;
@@ -486,7 +563,7 @@ function render() {
     ${W[i] ? warmLine(W[i], when(s.at - s.legH)) : ''}
     <div class="dose"><label for="dose${i}">${tx`Laden bis`} <output>${pc(s.dep)}</output></label><input type="range" id="dose${i}" data-dose="${esc(s.s.id)}" min="${Math.min(99, Math.ceil(s.arr) + 1)}" max="100" value="${Math.round(s.dep)}"><p class="m">${dose(s, s.dep)}</p>${side[dir].charge.has(s.s.id) ? `<button type="button" data-reset="${esc(s.s.id)}">${tx`Wieder automatisch`}</button>` : ''}</div>
     <p><span class="tag"><span class="i ${v ? 'v' : ''}"></span>${price(s.s, s.rate)} ${own[s.s.id] ? tx`von dir eingetragen` : v ? tx`bei Ankunft um ${clock(when(s.at))}` : tx`fester Tarif`}</span>${foreign ? ` <span class="m">(${cash(s.orig, s.s.cur)})</span>` : ''}${own[s.s.id] ? '' : `<br><span class="m">${o.tar === 'm' ? tx`Andere Marke ohne Abo` : tx`Tesla oder mit Abo`}: ${price(s.s, K.rateAt(s.s, o.tar === 'm' ? 'x' : 'm', s.hr))}</span>`}${v && nowRate(s.s)[1] !== s.rate[1] ? `<br><span class="m">${tx`Jetzt gerade: ${price(s.s, nowRate(s.s))}`}</span>` : ''}${v && s.rate[1] > lo[1] ? `<br><span class="m">${tx`ab ${hh(lo[0])} Uhr nur ${cash(lo[1], s.s.cur)}`}</span>` : ''}</p>
-    ${server ? `<p>${liveText(s.s)}</p>` : ''}<p class="m">${tx`${s.s.s} Säulen, bis ${s.s.k} kW`}, ${tx`${nf(s.off, 1)} km neben der Route`}</p>${$('near').value ? `<div class="nr" data-nr="${esc(s.s.id)}">${nearHtml(s.s)}</div>` : ''}
+    ${server ? `<p>${liveText(s.s)}</p>` : ''}<p class="m">${tx`${s.s.s} Säulen, bis ${s.s.k} kW`}, ${genLine(s.s)}, ${tx`${nf(s.off, 1)} km neben der Route`}</p>${adr(s.s)}${shutBox(s.s)}${$('near').value ? `<div class="nr" data-nr="${esc(s.s.id)}">${nearHtml(s.s)}</div>` : ''}
     <div class="pb"><button type="button" data-alt="${esc(s.s.id)}" aria-expanded="false">${tx`Andere Station`}</button><button type="button" data-skip="${esc(s.s.id)}">${tx`Löschen`}</button><button type="button" data-wave="${esc(s.s.id)}">${tx`Reichweite`}</button></div><div class="alts" hidden></div>
     <p><button type="button" class="x" data-show="${esc(s.s.id)}">${tx`Auf Karte zeigen`}</button>${links(s.s)}<button type="button" class="x" data-edit="${esc(s.s.id)}">${tx`Preis ändern`}</button></p>
     <form class="own" data-own="${esc(s.s.id)}" hidden><label>${tx`Preis aus der Tesla-App (${esc(s.s.cur)} pro kWh)`}<input type="number" step="0.01" min="0" inputmode="decimal" value="${own[s.s.id] || ''}"></label><button>${tx`Speichern`}</button><p class="m">${tx`Gilt für diesen Standort, bis du das Feld leer speicherst.`}</p></form></div></li>`; }).join('');
@@ -506,7 +583,7 @@ function render() {
     <div class="dose"><label for="goal-s">${tx`Akku am Ziel mindestens`} <output>${pc(goalNow())}</output></label><input type="range" id="goal-s" data-goal min="5" max="100" value="${goalNow()}"><p class="m">${goalText(goalNow())}</p></div>
     <div class="pb"><button type="button" data-range="to">${tx`Reichweite`}</button>${side[dir].arrive == null ? '' : `<button type="button" data-goalauto>${tx`Wieder automatisch`}</button>`}</div></div></li></ol>
   <div class="src m"><p>${p.stops.length ? tx`Stopps mit festem Tarif: ${f}, mit variablem: ${p.stops.length - f}.` : ''} ${tx`Preise vom ${slashes(stand)}, gerechnet mit dem Tarif bei Ankunft und 5 % Ladeverlust. Maut und Blockiergebühren sind nicht enthalten.`}${rt.rough ? ' ' + tx`Strecke und Fahrzeit sind geschätzt.` : ''}</p>
-  <p>${tx`Preise`}: ${ln('https://github.com/Niek/tesla-superchargers', 'tesla-superchargers')}. ${server ? `${tx`Belegung`}: ${ln('https://github.com/binary-butterfly/ocpdb', 'OCPDB, MobiData BW')}, ${ln('https://transportdata.be/dataset/tesla-api', tx`Tesla Belgien`)}. ${tx`Route`}: OSRM. ${tx`Wetter`}: ${ln('https://open-meteo.com/', 'Open-Meteo')}. ${tx`Höhe`}: ${ln('https://github.com/tilezen/joerd/blob/master/docs/attribution.md', 'Terrain Tiles (Mapzen, AWS)')}, ${tx`Ersatz: OpenZenith und Open-Meteo (Copernicus).`} ${eleFrom ? tx`Zuletzt geladen von ${eleFrom}.` : ''} ${$('near').value ? `${tx`Andere Schnelllader`}: ${ln('https://www.openstreetmap.org/copyright', '© OpenStreetMap')}. ` : ''}` : ''}${tx`Kein Angebot von Tesla.`}</p></div>`;
+  <p>${tx`Preise`}: ${ln('https://github.com/Niek/tesla-superchargers', 'tesla-superchargers')}. ${tx`Säulen-Versionen`}: ${ln('https://supercharge.info/', 'supercharge.info')}${genDay ? ` (${genDay.split('-').reverse().join('/')})` : ''}. ${server ? `${tx`Belegung`}: ${ln('https://github.com/binary-butterfly/ocpdb', 'OCPDB, MobiData BW')}, ${ln('https://transportdata.be/dataset/tesla-api', tx`Tesla Belgien`)}. ${tx`Route`}: OSRM. ${tx`Wetter`}: ${ln('https://open-meteo.com/', 'Open-Meteo')}. ${tx`Höhe`}: ${ln('https://github.com/tilezen/joerd/blob/master/docs/attribution.md', 'Terrain Tiles (Mapzen, AWS)')}, ${tx`Ersatz: OpenZenith und Open-Meteo (Copernicus).`} ${eleFrom ? tx`Zuletzt geladen von ${eleFrom}.` : ''} ${$('near').value ? `${tx`Andere Schnelllader`}: ${ln('https://www.openstreetmap.org/copyright', '© OpenStreetMap')}. ` : ''}` : ''}${tx`Kein Angebot von Tesla.`}</p></div>`;
   chart(); phone(); if (best && best.L === last && best.L.p === p) drawBest(); else best = null;
 }
 /* ---------- Aufs Handy ---------- */
@@ -524,7 +601,7 @@ function tripText(st) {
   const { p, dep } = last, W = warmList(last.rt, p, last.o.start, last.car), when = h => { const d = new Date(+dep + h * 36e5); return (d.toDateString() === dep.toDateString() ? '' : d.toLocaleDateString(LOC[lang], { weekday: 'short' }) + ' ') + clock(d); };
   return [tx`${last.from.n} nach ${last.to.n}`, tx`Abfahrt ${dmy(dep)}, ${clock(dep)}, Ankunft etwa ${when(p.h)}`, '',
     ...st.flatMap((e, i) => [st.length > 1 ? tx`Etappe ${i + 1} bis ${e.to}:` : tx`Route starten:`, e.url, '']),
-    ...p.stops.flatMap((s, i) => [`${i + 1}. ${title(s.s)}`, ...(W[i] && !W[i].no ? [tx`Akku vorwärmen ab ${when(s.at - s.legH + W[i].h)}, noch ${kmLeft(W[i])} km bis zur Station`] : []), tx`Ankunft etwa ${when(s.at)}, laden bis ${pc(s.dep)} (${nf(s.min)} min)`, tx`Freie Säulen: ${live4(s.s)}`, tx`Nur hierhin:` + ` https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=${s.s.a},${s.s.o}`, '']),
+    ...p.stops.flatMap((s, i) => [`${i + 1}. ${title(s.s)}`, ...(s.s.adr ? [s.s.adr] : []), ...(s.s.shut ? [tx`Vorübergehend geschlossen.`] : []), ...(W[i] && !W[i].no ? [tx`Akku vorwärmen ab ${when(s.at - s.legH + W[i].h)}, noch ${kmLeft(W[i])} km bis zur Station`] : []), tx`Ankunft etwa ${when(s.at)}, laden bis ${pc(s.dep)} (${nf(s.min)} min)`, tx`Freie Säulen: ${live4(s.s)}`, tx`Nur hierhin:` + ` https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=${s.s.a},${s.s.o}`, '']),
     tx`Ziel mit etwa ${pc(p.soc)} Akku.`].join('\n');
 }
 function qrSvg(text) { const q = qrcode(0, 'L'); q.addData(text); q.make(); const n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + 4} ${y + 4}h1v1h-1z`; return `<svg viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="${tx`QR-Code mit der Route für Google Maps`}" shape-rendering="crispEdges"><path fill="#fff" d="M0 0h${n + 8}v${n + 8}H0z"/><path fill="#000" d="${d}"/></svg>`; }
@@ -639,7 +716,7 @@ function drawDrive() {
     ${D.to.a == null ? '' : `<a class="go" href="${nav4(D.to)}" target="_blank" rel="noopener">${tx`Zum Ziel navigieren`}</a>`}<div class="db">${back}<button type="button" data-end>${tx`Fahrt beenden`}</button></div>${where()}${socForm(n ? D.stops[n - 1].dep : D.start, D.end, D.tail.km)}`; return; }
   const l = live?.[s.id], fresh = l && l.lag <= .5, full = fresh && !l.f, key = D.i + s.id;
   const free = fresh ? `<p class="fr ${full ? 'no' : ''}">${tx`<b>${l.f}</b> von ${l.t} Säulen frei`}</p><p class="m">${l.x ? tx`${l.x} außer Betrieb` + '. ' : ''}${tx`Stand vor ${Math.max(1, Math.round(l.lag * 60))} min`}</p>` : `<p class="fr un">${l ? tx`Zuletzt ${l.f} von ${l.t} frei, vor ${dur(l.lag)}` : tx`Keine Live-Meldung für diese Station`}</p>`;
-  body.innerHTML = head(tx`Stopp ${D.i + 1} von ${n}`) + `<h2>${esc(title(s))}</h2><div id="wb">${warmWas = warmBox()}</div>${free}
+  body.innerHTML = head(tx`Stopp ${D.i + 1} von ${n}`) + `<h2>${esc(title(s))}</h2><p class="gl">${genLine(s)}</p>${adr(s)}${shutBox(s)}<div id="wb">${warmWas = warmBox()}</div>${free}
   <div class="dn" ${D.here ? '' : 'id="dn"'}>${D.here ? `<div><b>${pc(S.dep)}</b><span>${tx`laden bis`}</span></div><div><b>${nf(S.min)} min</b><span>${tx`Ladezeit etwa`}</span></div><div><b>${money(S.eur)}</b><span>${tx`Kosten etwa`}</span></div>` : goDn()}</div>${lb}
   ${D.here ? `<button type="button" class="go" data-next>${tx`Geladen, weiterfahren`}</button>` : `<a class="go" href="${nav4(s)}" target="_blank" rel="noopener">${tx`Navigation starten`}</a><p class="m">${tx`Dort laden bis ${pc(S.dep)}, etwa ${nf(S.min)} min und ${money(S.eur)}. Abfahrt gerechnet um ${t(D.leave)}.`}</p>`}
   <div class="db">${D.here ? '' : `<button type="button" data-here>${tx`Angekommen`}</button>`}<button type="button" data-b>${tx`Plan B zeigen`}</button>${back}<a class="btn2" href="${esc(live4(s))}" target="_blank" rel="noopener">${tx`Live in Google Maps`}</a></div>${where()}
@@ -662,7 +739,7 @@ async function findB(auto) {
   const none = () => `<p class="warn">${tx`Mit deinem Akkustand ist keine andere Station erreichbar. Fahr zur geplanten Station und warte dort, oder senke in den Einstellungen die Reserve.`}</p>`;
   try {
     const r = await through([], A, D.to); if (!r) return put(none); const wx = await weather(r, D.leave), speed = +$('speed').value, rt = K.energize(r, D.leave, D.car.use, wx, $('temp').value === 'auto' ? 1.1 : +$('temp').value, speed ? { v: speed, land: lands(r) } : null);
-    const o = rules(D.leave, soc, D.arrive ?? num('arrive'), D.max ? { max: D.max } : {}), all = K.along(rt, sites.filter(x => x !== s), 15), cur = K.along(rt, [s], 30)[0]; if (!cur) return put(none);
+    const o = rules(D.leave, soc, D.arrive ?? num('arrive'), D.max ? { max: D.max } : {}), all = K.along(rt, sites.filter(x => x !== s && usable(x)), 15), cur = K.along(rt, [s], 30)[0]; if (!cur) return put(none);
     const via = x => K.plan(rt, [{ ...x, pin: true }, ...all.filter(y => y.km > x.km)], D.car, o), base = via(cur), blocked = x => { const l = live?.[x.id]; return l && l.lag <= .5 && !l.f; };
     // Was nach Uhr oder Standort schon hinter dem Auto liegt, fällt weg
     const gone = D.here ? cur.km : cur.km * Math.max(0, Math.min(1, D.pos ? 1 - D.pos.left / S.km : (Date.now() - D.leave) / 36e5 / S.h)), rest = D.stops.slice(D.i), ref = base.ok ? base : { eur: rest.reduce((a, q) => a + q.eur, 0), h: rest.reduce((a, q) => a + q.h + q.min / 60 + 1 / 12, 0) + D.tail.h };
@@ -756,7 +833,7 @@ function waveFit(km) { map.fitBounds(L.latLngBounds(wv.r.shape(km)), { padding: 
 function waveSet(fit) {
   const s = wv.s; if (!s) return; const soc = +$('w-soc').value, q = stopOf(), res = num('reserve'), full = soc / perKm(), low = soc <= res; wv.to = (low ? soc : soc - res) / perKm();
   for (const l of [wFill, ...wPulse]) l.setStyle({ color: low ? '#e6261f' : '#00a05a' }); $('w-n').classList.toggle('low', low);
-  const n = wv.r.inside(wv.to, sites), near = one(n) ? tx`${n} Supercharger in Reichweite.` : tx`Supercharger in Reichweite: ${nf(n)}.`;
+  const n = wv.r.inside(wv.to, sites.filter(usable)), near = one(n) ? tx`${n} Supercharger in Reichweite.` : tx`Supercharger in Reichweite: ${nf(n)}.`;
   $('w-t').textContent = s.end ? s.n : title(s); $('w-n').textContent = nf(wv.to) + ' km'; $('w-d').textContent = low ? tx`mit ${pc(soc)}, dann ist der Akku ganz leer. Deine Reserve von ${pc(res)} ist hier schon erreicht.` + ' ' + near : tx`mit ${pc(soc)} bis ${pc(res)} Reserve. Gestrichelt: bis der Akku leer ist (${nf(full)} km).` + ' ' + near;
   const set = !q ? [] : s.end === 'from' ? [[tx`Geplant`, q.dep], [tx`Voll`, 100]] : s.end ? [[tx`Ankunft`, q.dep], [tx`Halb voll`, 50], [tx`Fast voll`, 80]] : [[tx`Ankunft`, q.arr], [tx`Geladen`, q.dep]];
   $('w-b').innerHTML = set.filter((x, i) => !i || !s.end || x[1] !== Math.round(set[0][1])).map(([t, v]) => `<button type="button" data-soc="${Math.round(v)}" aria-pressed="${Math.round(v) === soc}">${t} ${pc(v)}</button>`).join('');
@@ -825,17 +902,38 @@ $('lang').onchange = () => {
   lang = $('lang').value; try { localStorage.setItem('ladekurs-lang', lang); } catch {} speak(); for (const k of ['in', 'out']) { const e = document.querySelector('.leaflet-control-zoom-' + k), v = k === 'in' ? tx`Vergrößern` : tx`Verkleinern`; e.title = v; e.setAttribute('aria-label', v); }
   for (const w of ['from', 'to']) { const p = place[w]; if (p.gps) p.n = tx`Mein Standort (${p.gps})`; settle[w](); } say(''); map.closePopup(); carList($('car').value); range(); learned(); status(); if (last) { draw(); render(); follow(); } else if (graph) show(); drawDrive();
 };
+// Säulen-Versionen: mitgelieferte Liste, Adressen und kommende Standorte nur online; höchstens alle 3 Tage frisch (großer Datensatz, deshalb erst nach dem Start)
+let genDay = '';
+function pairUp(list) {
+  const cell = new Map(); for (const x of list) { const k = Math.floor(x[0] * 20) + ',' + Math.floor(x[1] * 20); (cell.get(k) || cell.set(k, []).get(k)).push(x); }
+  // Alle Paare unter 1 km, die besten zuerst; jeder Eintrag gilt nur für eine Station (manche Standorte liegen direkt nebeneinander)
+  const pairs = [], done = new Set();
+  for (const s of sites) { const y = Math.floor(s.a * 20), z = Math.floor(s.o * 20); for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) for (const x of cell.get((y + i) + ',' + (z + j)) || []) { const d = Math.hypot(s.a - x[0], (s.o - x[1]) * Math.cos(s.a * Math.PI / 180)) * 111.2; if (d < 1) pairs.push([d + (x[5] === s.s ? 0 : .15), s, x]); } }
+  for (const [, s, x] of pairs.sort((a, b) => a[0] - b[0])) if (!done.has(s) && !done.has(x)) { done.add(s).add(x); if (x[2] + x[3] + x[4] > 0) s.g = x.slice(2, 5); s.adr = x[6] || ''; s.shut = !!x[7]; }
+}
+async function versions() {
+  try { const d = await get('data/versions.json'); for (const s of sites) { s.g = d.v[s.id] || null; s.shut = !!d.zu?.includes(s.id); } genDay = d.stand; } catch (e) { console.error('Versionen', e); }
+  if (server) try {
+    const use = d => { pairUp(d.s); soon = d.n || []; genDay = d.stand; };
+    let box = null, old = null; try { box = await caches.open('ladekurs-preise'); old = await (await box.match('/standorte'))?.json(); box.delete('/versionen'); } catch {} if (old) use(old);
+    if (!old || Date.now() - old.got > 3 * 864e5) setTimeout(async () => { try {
+      const d = await call('versions'); use(d); markers(); drawLegend(); await box?.put('/standorte', new Response(JSON.stringify({ ...d, got: Date.now() }))).catch(() => {});
+      // Eine geplante Station ist inzwischen geschlossen: neu rechnen, sonst nur die Anzeige auffrischen
+      if (last?.p?.stops?.some(q => q.s.shut && !pins.has(q.s.id))) await calc(); else if (last && !$('res').contains(document.activeElement)) render(); drawDrive();
+    } catch (e) { console.error('Standorte', e); $('new-m').textContent = tx`Gerade nicht erreichbar.`; } }, old ? 12000 : 2500);
+  } catch {}
+  drawLegend();
+}
 (async () => {
   try {
     try { server = (await get('api/status')).app === 'ladekurs'; } catch {}
-    if (!server) try { const m = await import('./sources.js?v=15'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
+    if (!server) try { const m = await import('./sources.js?v=18'); offline = true; await Promise.any([m.API.rates(), m.API.live()]); direct = m.API; server = true; offline = false; } catch {}
     const box = p => { const b = [1e9, 1e9, -1e9, -1e9]; for (const [x, y] of p) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
     const [c, t, r, land, lakes] = await Promise.all([prices(), get('data/cities.json'), get('data/roads.json'), server ? [] : get('data/land.json'), server ? [] : get('data/lakes.json')]);
     sites = c; cities = t.map(x => ({ n: x[0], c: x[1], a: x[2], o: x[3], k: [norm(x[0]), norm2(x[0])] }));
     graph = K.buildGraph(r); for (const e of graph.edges) e.b4 = box(e.p.map(q => [q[1], q[0]]));
     geo.land = land.map(p => ({ p, b: box(p) })); geo.lakes = lakes.map(p => ({ p, b: box(p) }));
-    for (const s of sites) { s.v = s.m.length > 1; s.base = { m: s.m, x: s.x, u: s.u }; } applyOwn();
-    const v = sites.filter(K.isVar).length; $('n-var').textContent = nf(v); $('n-fix').textContent = nf(sites.length - v);
+    for (const s of sites) { s.v = s.m.length > 1; s.base = { m: s.m, x: s.x, u: s.u }; } applyOwn(); await versions();
     if (server) { call('rates').then(x => { fx = { ...fx, ...x }; calc(); }).catch(() => {}); await pull(true); setInterval(() => document.hidden || pull(), direct ? 3e5 : 12e4); }
     else status();
     paint(); range(); await calc(true); labels(); learned(); if (D?.open) openDrive();
